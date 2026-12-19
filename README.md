@@ -6,7 +6,7 @@
 - **Category:** **IV. Governance & Coordination**
 - **License:** MIT
 - **Team Members:** Рахмедия Сабина (`sabinarahmedia@gmail.com`)
-- **Repository URL:** *[Add your new GitHub URL, e.g. `https://github.com/sabinarahmedia-ux/zecvoice`]*
+- **Repository URL:** https://github.com/sabinarahmedia-ux/zecvoice
 - **Commit Hash:** Submit exact 40-char `git rev-parse HEAD` in `buildz.cash/submit`
 - **Demo Video (Telegram):** *[Paste your `t.me/zcashkz/595/...` message link after uploading]*
 
