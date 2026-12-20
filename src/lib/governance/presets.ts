@@ -1,5 +1,5 @@
 /**
- * Real Kazakhstan Civic Governance Scenarios & Live Cryptographic Election Builder.
+ * Real Kazakhstan Civic Governance Scenarios & Custom Election Builder.
  */
 
 import {
@@ -12,7 +12,11 @@ import {
   getMerkleProof,
   type MerkleTree,
 } from '../crypto/merkle';
-import { buildBallotBoxTestnetUA, type ZcashNetwork } from '../zcash/address';
+import {
+  buildBallotBoxTestnetUA,
+  buildSampleTestnetUivk,
+  type ZcashNetwork,
+} from '../zcash/address';
 import {
   computeProposalRulesHash,
   type CastBallotRecord,
@@ -139,28 +143,26 @@ export const KAZAKHSTAN_TEMPLATES: GovernanceTemplate[] = [
 export interface LiveElectionState {
   bundle: ElectionAuditBundle;
   merkleTree: MerkleTree;
-  /**
-   * Local-only credentials for interactive demo walkthrough:
-   * - First `preCastCount` voters have already cast real ECDSA-signed ballots.
-   * - Remaining voters are eligible residents ready for you to cast a live shielded ballot!
-   */
   demoVoterCredentials: VoterCredential[];
   votedCommitments: string[];
 }
 
-/**
- * Initializes a live, 100% cryptographically genuine election with real ECDSA P-256
- * voter credentials, a locked SHA-256 Merkle roster, and pre-cast signed ballots.
- */
 export async function createLiveElectionFromTemplate(params: {
   template: GovernanceTemplate;
   network?: ZcashNetwork;
   ballotBoxAddress?: string;
+  viewingKeyReference?: string;
   preCastCount?: number;
 }): Promise<LiveElectionState> {
   const network: ZcashNetwork = params.network ?? 'testnet';
   const ballotBoxAddress =
-    params.ballotBoxAddress || buildBallotBoxTestnetUA(`ZECVOICE-${params.template.id}`);
+    params.ballotBoxAddress ||
+    buildBallotBoxTestnetUA(`ZECVOICE-${params.template.id}`);
+  const viewingKeyReference =
+    params.viewingKeyReference ??
+    (network === 'testnet'
+      ? buildSampleTestnetUivk(`ZECVOICE-UIVK-${params.template.id}`)
+      : undefined);
 
   const credentials: VoterCredential[] = [];
   for (let i = 1; i <= params.template.rosterCount; i++) {
@@ -181,7 +183,7 @@ export async function createLiveElectionFromTemplate(params: {
     options: params.template.options.en,
     network,
     ballotBoxAddress,
-    viewingKeyReference: 'uviewtest1... (publish Ballot Box UFVK at election close)',
+    viewingKeyReference,
     createdAt: now.toISOString(),
     closesAt: closes.toISOString(),
     rosterMerkleRoot: merkleTree.root,
@@ -194,11 +196,10 @@ export async function createLiveElectionFromTemplate(params: {
   };
 
   const preCastCount = Math.min(
-    params.preCastCount ?? Math.max(1, credentials.length - 3),
+    params.preCastCount ?? Math.max(0, credentials.length - 3),
     credentials.length
   );
 
-  // Realistic non-uniform vote distribution
   const sampleChoices = [0, 2, 0, 1, 0, 2, 0, 1, 2, 0, 1, 0];
   const ballots: CastBallotRecord[] = [];
   const tally = proposal.options.map(() => 0);
@@ -206,7 +207,8 @@ export async function createLiveElectionFromTemplate(params: {
 
   for (let i = 0; i < preCastCount; i++) {
     const voter = credentials[i];
-    const optIdx = sampleChoices[i % sampleChoices.length] % proposal.options.length;
+    const optIdx =
+      sampleChoices[i % sampleChoices.length] % proposal.options.length;
     const signed = await createSignedBallotMemo({
       proposalId: proposal.id,
       optionIndex: optIdx,
@@ -216,7 +218,9 @@ export async function createLiveElectionFromTemplate(params: {
     ballots.push({
       id: `BAL-${String(i + 1).padStart(3, '0')}`,
       memo: signed.memo,
-      castAt: new Date(now.getTime() - (preCastCount - i) * 360_000).toISOString(),
+      castAt: new Date(
+        now.getTime() - (preCastCount - i) * 360_000
+      ).toISOString(),
       source: 'demo_cryptographic_fixture',
       merkleProof: proof.siblings,
     });
@@ -235,4 +239,53 @@ export async function createLiveElectionFromTemplate(params: {
     demoVoterCredentials: credentials,
     votedCommitments,
   };
+}
+
+export async function createCustomElection(params: {
+  title: string;
+  organization: string;
+  description: string;
+  options: string[];
+  rosterSize: number;
+  network: ZcashNetwork;
+  ballotBoxAddress: string;
+  viewingKeyReference?: string;
+}): Promise<LiveElectionState> {
+  const cleanSlug = params.organization
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 12);
+  const id = `${cleanSlug || 'CUSTOM'}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+  const template: GovernanceTemplate = {
+    id,
+    badge: 'Custom Election',
+    organization: params.organization.trim(),
+    title: {
+      en: params.title.trim(),
+      kk: params.title.trim(),
+      ru: params.title.trim(),
+    },
+    description: {
+      en: params.description.trim() || 'Custom coercion-resistant shielded Zcash governance vote.',
+      kk: params.description.trim() || 'Custom coercion-resistant shielded Zcash governance vote.',
+      ru: params.description.trim() || 'Custom coercion-resistant shielded Zcash governance vote.',
+    },
+    options: {
+      en: params.options,
+      kk: params.options,
+      ru: params.options,
+    },
+    rosterCount: Math.max(3, Math.min(32, Math.round(params.rosterSize))),
+    memberPrefix: 'Member',
+  };
+
+  return createLiveElectionFromTemplate({
+    template,
+    network: params.network,
+    ballotBoxAddress: params.ballotBoxAddress,
+    viewingKeyReference: params.viewingKeyReference,
+    preCastCount: 0, // Brand-new election starts with 0 cast ballots
+  });
 }

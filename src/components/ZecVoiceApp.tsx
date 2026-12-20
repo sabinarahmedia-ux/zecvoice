@@ -9,6 +9,8 @@ import {
   Globe,
   KeyRound,
   Lock,
+  Plus,
+  Search,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -30,6 +32,7 @@ import {
   type TamperAttackType,
 } from '@/lib/governance/audit';
 import {
+  createCustomElection,
   createLiveElectionFromTemplate,
   KAZAKHSTAN_TEMPLATES,
   type LiveElectionState,
@@ -37,12 +40,16 @@ import {
 import { DICTIONARIES, LOCALE_LABELS, type Locale } from '@/lib/i18n';
 import {
   buildBallotBoxTestnetUA,
+  buildSampleTestnetUivk,
+  isValidTxid,
+  validateUnifiedViewingKey,
   validateZcashAddress,
   type ZcashNetwork,
 } from '@/lib/zcash/address';
 import { buildShieldedBallotZip321 } from '@/lib/zcash/zip321';
 import { AuditTamperLab } from './AuditTamperLab';
 import { BallotQrPanel } from './BallotQrPanel';
+import { CreateElectionModal } from './CreateElectionModal';
 import { ProtocolTrustTab } from './ProtocolTrustTab';
 
 type ActiveTab = 'vote' | 'audit' | 'protocol';
@@ -62,9 +69,10 @@ export function ZecVoiceApp() {
   const [locale, setLocale] = useState<Locale>('en');
   const [activeTab, setActiveTab] = useState<ActiveTab>('vote');
   const [network, setNetwork] = useState<ZcashNetwork>('testnet');
-  const [selectedTemplateIdx, setSelectedTemplateIdx] = useState(0);
+  const [selectedTemplateIdx, setSelectedTemplateIdx] = useState<number>(0);
+  const [isCustomElection, setIsCustomElection] = useState(false);
 
-  // Election state (clean state + optionally tampered view in Audit Lab)
+  // Election state
   const [liveState, setLiveState] = useState<LiveElectionState | null>(null);
   const [auditBundleView, setAuditBundleView] =
     useState<ElectionAuditBundle | null>(null);
@@ -74,13 +82,23 @@ export function ZecVoiceApp() {
     null
   );
 
-  // Ballot Box Address configuration
+  // Ballot Box Address, ZNS Lookup & Viewing Key settings
   const [showBoxSettings, setShowBoxSettings] = useState(false);
   const [customBoxAddr, setCustomBoxAddr] = useState('');
+  const [customViewingKey, setCustomViewingKey] = useState('');
   const [boxAddrError, setBoxAddrError] = useState<string | null>(null);
+  const [znsQuery, setZnsQuery] = useState('');
+  const [znsLoading, setZnsLoading] = useState(false);
+  const [znsFeedback, setZnsFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  // Create Custom Election Modal
+  const [showCreateModal, setShowCreateModal] = useState(false);
 
   // Voting Booth state
-  const [selectedVoterIdx, setSelectedVoterIdx] = useState<number>(9); // first unvoted resident
+  const [selectedVoterIdx, setSelectedVoterIdx] = useState<number>(9);
   const [selectedOptionIdx, setSelectedOptionIdx] = useState<number>(0);
   const [signing, setSigning] = useState(false);
   const [generatedBallot, setGeneratedBallot] =
@@ -90,8 +108,9 @@ export function ZecVoiceApp() {
     message: string;
   } | null>(null);
 
-  // Manual wallet decrypted memo import
+  // Manual wallet decrypted memo + optional TxID import
   const [walletMemoInput, setWalletMemoInput] = useState('');
+  const [walletTxidInput, setWalletTxidInput] = useState('');
   const [walletImportStatus, setWalletImportStatus] = useState<{
     ok: boolean;
     message: string;
@@ -101,24 +120,25 @@ export function ZecVoiceApp() {
   const activeTemplate = KAZAKHSTAN_TEMPLATES[selectedTemplateIdx];
 
   const initScenario = useCallback(
-    async (templateIdx: number, net: ZcashNetwork, customAddr?: string) => {
+    async (templateIdx: number, net: ZcashNetwork) => {
       const tpl = KAZAKHSTAN_TEMPLATES[templateIdx];
       const preCast = Math.max(1, tpl.rosterCount - 3);
       const state = await createLiveElectionFromTemplate({
         template: tpl,
         network: net,
-        ballotBoxAddress: customAddr,
         preCastCount: preCast,
       });
+      setIsCustomElection(false);
       setLiveState(state);
       setAuditBundleView(state.bundle);
       setActiveAttackBanner(null);
-      setSelectedVoterIdx(preCast); // defaults to an unused eligible member
+      setSelectedVoterIdx(preCast);
       setSelectedOptionIdx(0);
       setGeneratedBallot(null);
       setIngestResult(null);
       setWalletImportStatus(null);
       setCustomBoxAddr(state.bundle.proposal.ballotBoxAddress);
+      setCustomViewingKey(state.bundle.proposal.viewingKeyReference ?? '');
       setBoxAddrError(null);
     },
     []
@@ -128,7 +148,6 @@ export function ZecVoiceApp() {
     initScenario(selectedTemplateIdx, network);
   }, [initScenario, selectedTemplateIdx, network]);
 
-  // Recompute all 8 cryptographic audit checks whenever auditBundleView changes
   useEffect(() => {
     if (!auditBundleView) return;
     let cancelled = false;
@@ -140,16 +159,65 @@ export function ZecVoiceApp() {
     };
   }, [auditBundleView]);
 
-  const localizedTitle = activeTemplate.title[locale];
-  const localizedDesc = activeTemplate.description[locale];
-  const localizedOptions = activeTemplate.options[locale];
+  const displayTitle = isCustomElection
+    ? liveState?.bundle.proposal.title ?? ''
+    : activeTemplate.title[locale];
+  const displayDesc = isCustomElection
+    ? liveState?.bundle.proposal.description ?? ''
+    : activeTemplate.description[locale];
+  const displayOptions = isCustomElection
+    ? liveState?.bundle.proposal.options ?? []
+    : activeTemplate.options[locale];
 
   const boxAddrCheck = useMemo(
     () => validateZcashAddress(customBoxAddr, network),
     [customBoxAddr, network]
   );
+  const vkCheck = useMemo(
+    () => validateUnifiedViewingKey(customViewingKey, network),
+    [customViewingKey, network]
+  );
 
-  const handleApplyBallotBoxAddress = () => {
+  const handleZnsLookup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!znsQuery.trim()) return;
+    setZnsLoading(true);
+    setZnsFeedback(null);
+    try {
+      const res = await fetch(
+        `/api/zns?name=${encodeURIComponent(znsQuery.trim())}&network=${network}`
+      );
+      const data = await res.json();
+      if (data.found && data.address) {
+        setCustomBoxAddr(data.address);
+        if (data.validation && (!data.validation.valid || data.validation.privacy !== 'shielded')) {
+          setZnsFeedback({
+            ok: false,
+            message: `Resolved ${data.displayName}, but: ${data.validation.error || 'transparent address not allowed for ballot boxes.'}`,
+          });
+        } else {
+          setZnsFeedback({
+            ok: true,
+            message: `Resolved shielded address for "${data.displayName}" via zcash.me${data.verified ? ' (Verified)' : ''}. Click Apply Settings to lock it.`,
+          });
+        }
+      } else {
+        setZnsFeedback({
+          ok: false,
+          message: data.error || 'Could not resolve Zcash Name.',
+        });
+      }
+    } catch {
+      setZnsFeedback({
+        ok: false,
+        message: 'Could not reach zcash.me API. Paste a Unified Address directly.',
+      });
+    } finally {
+      setZnsLoading(false);
+    }
+  };
+
+  const handleApplyBallotBoxSettings = () => {
     if (!liveState) return;
     if (!boxAddrCheck.valid) {
       setBoxAddrError(boxAddrCheck.error || 'Invalid Zcash address.');
@@ -161,10 +229,16 @@ export function ZecVoiceApp() {
       );
       return;
     }
+    if (!vkCheck.valid) {
+      setBoxAddrError(vkCheck.error || 'Invalid or unsafe viewing key.');
+      return;
+    }
+
     setBoxAddrError(null);
     const updatedBase = {
       ...liveState.bundle.proposal,
       ballotBoxAddress: boxAddrCheck.address,
+      viewingKeyReference: customViewingKey.trim() || undefined,
     };
     const nextProposal = {
       ...updatedBase,
@@ -178,6 +252,30 @@ export function ZecVoiceApp() {
     setAuditBundleView(nextBundle);
     setActiveAttackBanner(null);
     setGeneratedBallot(null);
+  };
+
+  const handleCreateCustomElection = async (params: {
+    title: string;
+    organization: string;
+    description: string;
+    options: string[];
+    rosterSize: number;
+    network: ZcashNetwork;
+    ballotBoxAddress: string;
+    viewingKeyReference?: string;
+  }) => {
+    const customState = await createCustomElection(params);
+    setIsCustomElection(true);
+    setLiveState(customState);
+    setAuditBundleView(customState.bundle);
+    setActiveAttackBanner(null);
+    setSelectedVoterIdx(0);
+    setSelectedOptionIdx(0);
+    setGeneratedBallot(null);
+    setIngestResult(null);
+    setCustomBoxAddr(customState.bundle.proposal.ballotBoxAddress);
+    setCustomViewingKey(customState.bundle.proposal.viewingKeyReference ?? '');
+    setActiveTab('vote');
   };
 
   const handleSignAndGenerateQr = async () => {
@@ -207,14 +305,13 @@ export function ZecVoiceApp() {
         commitment: signed.commitment,
         optionIndex: selectedOptionIdx,
         optionLabel:
-          localizedOptions[selectedOptionIdx] ?? `Option ${selectedOptionIdx + 1}`,
+          displayOptions[selectedOptionIdx] ?? `Option ${selectedOptionIdx + 1}`,
         voterLabel: voter.label,
       });
     } catch (err) {
       setIngestResult({
         ok: false,
-        message:
-          err instanceof Error ? err.message : 'Failed to sign ballot.',
+        message: err instanceof Error ? err.message : 'Failed to sign ballot.',
       });
     } finally {
       setSigning(false);
@@ -223,9 +320,18 @@ export function ZecVoiceApp() {
 
   const ingestVerifiedMemo = async (
     rawMemo: string,
-    source: CastBallotRecord['source']
+    source: CastBallotRecord['source'],
+    optionalTxid?: string
   ): Promise<{ ok: boolean; message: string }> => {
     if (!liveState) return { ok: false, message: 'Election not loaded.' };
+    const cleanTxid = optionalTxid?.trim().toLowerCase() || undefined;
+    if (cleanTxid && !isValidTxid(cleanTxid)) {
+      return {
+        ok: false,
+        message: 'Optional TxID must be a valid 64-character hexadecimal Zcash hash.',
+      };
+    }
+
     const parsed = parseBallotMemo(rawMemo);
     if (!parsed.valid || !parsed.commitment || !parsed.nullifier) {
       return {
@@ -257,7 +363,6 @@ export function ZecVoiceApp() {
       };
     }
 
-    // Check 1-person-1-vote nullifier uniqueness
     const existingNullifiers = new Set(
       liveState.bundle.ballots
         .map((b) => parseBallotMemo(b.memo).nullifier)
@@ -270,11 +375,24 @@ export function ZecVoiceApp() {
       };
     }
 
-    const optIdx = parsed.optionIndex!;
-    if (optIdx < 0 || optIdx >= liveState.bundle.proposal.options.length) {
-      return { ok: false, message: 'Ballot option index is out of bounds.' };
+    let onChainNote = '';
+    if (cleanTxid) {
+      try {
+        const res = await fetch(
+          `/api/zcash/tx?txid=${encodeURIComponent(cleanTxid)}&network=${liveState.bundle.proposal.network}`
+        );
+        const txData = await res.json();
+        if (txData.foundOnChain) {
+          onChainNote = ` On-chain Zcash ${liveState.bundle.proposal.network} tx confirmed (block #${txData.blockHeight ?? '?'}).`;
+        } else {
+          onChainNote = ` TxID attached (format verified; explorer link added in Audit Ledger).`;
+        }
+      } catch {
+        onChainNote = ' TxID attached.';
+      }
     }
 
+    const optIdx = parsed.optionIndex!;
     const nextBallot: CastBallotRecord = {
       id: `BAL-${String(liveState.bundle.ballots.length + 1).padStart(3, '0')}`,
       memo: [
@@ -286,6 +404,7 @@ export function ZecVoiceApp() {
         parsed.signatureB64Url,
       ].join('|'),
       castAt: new Date().toISOString(),
+      txid: cleanTxid,
       source,
       merkleProof: merkleProof.siblings,
     };
@@ -311,7 +430,7 @@ export function ZecVoiceApp() {
 
     return {
       ok: true,
-      message: `Ballot ${nextBallot.id} cryptographically verified (ECDSA P-256 ✓, Merkle Root ✓, Unique Nullifier ✓) and sealed into tally.`,
+      message: `Ballot ${nextBallot.id} verified (ECDSA P-256 ✓, Merkle Root ✓, Unique Nullifier ✓) and sealed into tally.${onChainNote}`,
     };
   };
 
@@ -329,10 +448,14 @@ export function ZecVoiceApp() {
     if (!walletMemoInput.trim()) return;
     const res = await ingestVerifiedMemo(
       walletMemoInput,
-      'zcash_decrypted_memo'
+      'zcash_decrypted_memo',
+      walletTxidInput
     );
     setWalletImportStatus(res);
-    if (res.ok) setWalletMemoInput('');
+    if (res.ok) {
+      setWalletMemoInput('');
+      setWalletTxidInput('');
+    }
   };
 
   const handleRunAttack = async (attack: TamperAttackType) => {
@@ -362,7 +485,7 @@ export function ZecVoiceApp() {
       }
       setAuditBundleView(parsed);
       setActiveAttackBanner(
-        `Loaded external audit bundle (${parsed.proposal.id}) — running independent 8-check verification.`
+        `Loaded external audit bundle (${parsed.proposal.id}) — running independent 10-check verification.`
       );
     } catch {
       setActiveAttackBanner('Could not parse uploaded JSON file.');
@@ -370,20 +493,20 @@ export function ZecVoiceApp() {
   };
 
   return (
-    <div className="min-h-screen bg-zv-bg text-slate-100">
-      {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-zv-border bg-zv-bg/95 backdrop-blur">
+    <div className="min-h-screen text-slate-100">
+      {/* Neon Purple & Black Header */}
+      <header className="sticky top-0 z-30 border-b border-purple-500/25 bg-zv-bg/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zv-gold font-mono text-lg font-black text-zv-bg shadow-md shadow-zv-gold/20">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-purple-500 to-fuchsia-500 font-mono text-lg font-black text-white shadow-neon">
               ⓩ
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-base font-extrabold tracking-tight text-white">
+                <h1 className="bg-gradient-to-r from-white via-purple-200 to-fuchsia-300 bg-clip-text text-base font-extrabold tracking-tight text-transparent">
                   ZecVoice
                 </h1>
-                <span className="rounded-full border border-zv-gold/40 bg-zv-gold/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zv-gold">
+                <span className="rounded-full border border-purple-400/40 bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-purple-200">
                   Governance · Cat. IV
                 </span>
               </div>
@@ -392,14 +515,13 @@ export function ZecVoiceApp() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Live Audit Badge */}
             {auditReport && (
               <button
                 type="button"
                 onClick={() => setActiveTab('audit')}
                 className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
                   auditReport.allPassed
-                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
                     : 'border-rose-500/60 bg-rose-500/20 text-rose-200'
                 }`}
               >
@@ -411,6 +533,15 @@ export function ZecVoiceApp() {
                 Audit: {auditReport.passedCount}/{auditReport.totalChecks}
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setShowCreateModal(true)}
+              className="flex items-center gap-1 rounded-lg bg-gradient-to-r from-purple-600 to-fuchsia-600 px-3 py-1.5 text-xs font-bold text-white shadow-neon transition hover:from-purple-500 hover:to-fuchsia-500"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {t.createElectionBtn}
+            </button>
 
             {/* Network Switch */}
             <div className="flex rounded-lg border border-zv-border bg-zv-surface p-0.5 text-xs">
@@ -430,7 +561,7 @@ export function ZecVoiceApp() {
                 onClick={() => setNetwork('mainnet')}
                 className={`rounded-md px-2.5 py-1 font-medium transition ${
                   network === 'mainnet'
-                    ? 'bg-zv-gold/20 text-zv-gold'
+                    ? 'bg-purple-500/25 text-purple-200'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -440,7 +571,7 @@ export function ZecVoiceApp() {
 
             {/* KK / EN / RU Switcher */}
             <div className="flex items-center rounded-lg border border-zv-border bg-zv-surface p-0.5 text-xs">
-              <Globe className="mx-1.5 h-3.5 w-3.5 text-slate-400" />
+              <Globe className="mx-1.5 h-3.5 w-3.5 text-purple-400" />
               {(['kk', 'en', 'ru'] as Locale[]).map((loc) => (
                 <button
                   key={loc}
@@ -448,7 +579,7 @@ export function ZecVoiceApp() {
                   onClick={() => setLocale(loc)}
                   className={`rounded-md px-2 py-1 font-medium transition ${
                     locale === loc
-                      ? 'bg-zv-card text-zv-gold'
+                      ? 'bg-purple-600/30 text-purple-200'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -460,16 +591,16 @@ export function ZecVoiceApp() {
             <button
               type="button"
               onClick={() => setShowBoxSettings((v) => !v)}
-              className="flex items-center gap-1.5 rounded-lg border border-zv-border bg-zv-surface px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-zv-gold/60"
+              className="flex items-center gap-1.5 rounded-lg border border-zv-border bg-zv-surface px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-purple-400/70"
             >
-              <Settings className="h-3.5 w-3.5" />
-              Ballot Box UA
+              <Settings className="h-3.5 w-3.5 text-purple-300" />
+              Ballot Box & ZNS
             </button>
           </div>
         </div>
 
         {/* Navigation Sub-bar */}
-        <div className="border-t border-zv-border/60 bg-zv-surface/70">
+        <div className="border-t border-zv-border/70 bg-zv-surface/75">
           <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2">
             <nav className="flex flex-wrap gap-1 text-xs">
               <button
@@ -477,7 +608,7 @@ export function ZecVoiceApp() {
                 onClick={() => setActiveTab('vote')}
                 className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
                   activeTab === 'vote'
-                    ? 'bg-zv-gold text-zv-bg'
+                    ? 'bg-gradient-to-r from-purple-600 to-fuchsia-600 text-white shadow-neon'
                     : 'text-slate-300 hover:bg-zv-card'
                 }`}
               >
@@ -489,7 +620,7 @@ export function ZecVoiceApp() {
                 onClick={() => setActiveTab('audit')}
                 className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
                   activeTab === 'audit'
-                    ? 'bg-zv-gold text-zv-bg'
+                    ? 'bg-gradient-to-r from-purple-600 to-fuchsia-600 text-white shadow-neon'
                     : 'text-slate-300 hover:bg-zv-card'
                 }`}
               >
@@ -501,7 +632,7 @@ export function ZecVoiceApp() {
                 onClick={() => setActiveTab('protocol')}
                 className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
                   activeTab === 'protocol'
-                    ? 'bg-zv-gold text-zv-bg'
+                    ? 'bg-gradient-to-r from-purple-600 to-fuchsia-600 text-white shadow-neon'
                     : 'text-slate-300 hover:bg-zv-card'
                 }`}
               >
@@ -510,16 +641,18 @@ export function ZecVoiceApp() {
               </button>
             </nav>
 
-            {/* Kazakhstan Governance Scenario Pills */}
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               {KAZAKHSTAN_TEMPLATES.map((tpl, idx) => (
                 <button
                   key={tpl.id}
                   type="button"
-                  onClick={() => setSelectedTemplateIdx(idx)}
+                  onClick={() => {
+                    setSelectedTemplateIdx(idx);
+                    initScenario(idx, network);
+                  }}
                   className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
-                    selectedTemplateIdx === idx
-                      ? 'border-zv-gold/60 bg-zv-gold/15 text-zv-gold'
+                    !isCustomElection && selectedTemplateIdx === idx
+                      ? 'border-purple-400/70 bg-purple-500/20 text-purple-200'
                       : 'border-zv-border bg-zv-bg text-slate-400 hover:text-white'
                   }`}
                 >
@@ -531,50 +664,115 @@ export function ZecVoiceApp() {
         </div>
       </header>
 
-      {/* Collapsible Shielded Ballot Box Address Panel */}
+      {/* Collapsible Ballot Box UA, ZNS & Read-Only Viewing Key Panel */}
       {showBoxSettings && (
-        <section className="border-b border-zv-border bg-zv-surface/95">
-          <div className="mx-auto max-w-7xl space-y-2.5 px-4 py-4">
+        <section className="border-b border-purple-500/30 bg-zv-surface/95">
+          <div className="mx-auto max-w-7xl space-y-3 px-4 py-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-zv-gold">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-purple-300">
                 {t.ballotBoxSettingsTitle}
               </h2>
               {network === 'testnet' && (
                 <button
                   type="button"
                   onClick={() => {
-                    const fresh = buildBallotBoxTestnetUA(
-                      `ZECVOICE-${activeTemplate.id}`
+                    setCustomBoxAddr(
+                      buildBallotBoxTestnetUA(`ZECVOICE-${activeTemplate.id}`)
                     );
-                    setCustomBoxAddr(fresh);
+                    setCustomViewingKey(
+                      buildSampleTestnetUivk(`ZECVOICE-UIVK-${activeTemplate.id}`)
+                    );
                     setBoxAddrError(null);
                   }}
-                  className="text-[11px] text-zv-gold hover:underline"
+                  className="text-[11px] text-fuchsia-300 hover:underline"
                 >
-                  Reset to Sample Testnet Unified Address
+                  Reset to Sample Testnet UA & UIVK
                 </button>
               )}
             </div>
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="text"
-                value={customBoxAddr}
-                onChange={(e) => setCustomBoxAddr(e.target.value)}
-                placeholder="Paste your Zingo / Unstoppable Unified Address (utest1... or u1...)"
-                className="min-w-[280px] flex-1 rounded-lg border border-zv-border bg-zv-bg px-3 py-2 font-mono text-xs text-white focus:border-zv-gold focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={handleApplyBallotBoxAddress}
-                className="rounded-lg bg-zv-gold px-4 py-2 text-xs font-bold text-zv-bg hover:bg-zv-amber"
-              >
-                Update Ballot Box
-              </button>
+
+            <div className="grid gap-3 lg:grid-cols-3">
+              {/* ZNS Lookup */}
+              <form onSubmit={handleZnsLookup} className="space-y-1">
+                <label className="block text-[11px] text-slate-400">
+                  Resolve Ballot Box via Zcash Name (`zcash.me` / ZNS)
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={znsQuery}
+                    onChange={(e) => setZnsQuery(e.target.value)}
+                    placeholder="e.g. zcashme or osi.zec"
+                    className="flex-1 rounded-lg border border-zv-border bg-zv-bg px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={znsLoading}
+                    className="flex items-center gap-1 rounded-lg border border-purple-400/50 bg-purple-500/20 px-3 py-2 text-xs font-semibold text-purple-200 hover:bg-purple-500/30"
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                    {znsLoading ? '...' : 'ZNS'}
+                  </button>
+                </div>
+                {znsFeedback && (
+                  <p
+                    className={`text-[11px] ${
+                      znsFeedback.ok ? 'text-emerald-300' : 'text-amber-300'
+                    }`}
+                  >
+                    {znsFeedback.message}
+                  </p>
+                )}
+              </form>
+
+              {/* Shielded Unified Address */}
+              <div className="space-y-1">
+                <label className="block text-[11px] text-slate-400">
+                  Ballot Box Unified Address (Shielded Only — Blocks Transparent)
+                </label>
+                <input
+                  type="text"
+                  value={customBoxAddr}
+                  onChange={(e) => setCustomBoxAddr(e.target.value)}
+                  placeholder="Paste your Zingo / Unstoppable Unified Address (utest1... or u1...)"
+                  className="w-full rounded-lg border border-zv-border bg-zv-bg px-3 py-2 font-mono text-xs text-white focus:border-purple-400 focus:outline-none"
+                />
+              </div>
+
+              {/* Read-Only Viewing Key with Spend-Key Leak Guard */}
+              <div className="space-y-1">
+                <label className="block text-[11px] text-slate-400">
+                  Read-Only Viewing Key (`uviewtest1` / `uivktest1` — Blocks Spend Keys)
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={customViewingKey}
+                    onChange={(e) => setCustomViewingKey(e.target.value)}
+                    placeholder="uivktest1... or uviewtest1... (optional)"
+                    className="flex-1 rounded-lg border border-zv-border bg-zv-bg px-3 py-2 font-mono text-xs text-cyan-200 focus:border-purple-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyBallotBoxSettings}
+                    className="rounded-lg bg-gradient-to-r from-purple-600 to-fuchsia-600 px-3.5 py-2 text-xs font-bold text-white hover:from-purple-500 hover:to-fuchsia-500"
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
             </div>
+
             {boxAddrError && (
-              <p className="flex items-center gap-1.5 rounded-lg bg-rose-500/15 p-2 text-xs text-rose-300">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <p className="flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 p-2.5 text-xs text-rose-200">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
                 {boxAddrError}
+              </p>
+            )}
+            {!boxAddrError && !vkCheck.valid && vkCheck.error && (
+              <p className="flex items-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-500/15 p-2.5 text-xs text-rose-200">
+                <ShieldAlert className="h-4 w-4 shrink-0" />
+                {vkCheck.error}
               </p>
             )}
             {!boxAddrError && boxAddrCheck.warnings.length > 0 && (
@@ -588,13 +786,13 @@ export function ZecVoiceApp() {
 
       {/* Main Content */}
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-6">
-        {/* Active Proposal Header Card */}
+        {/* Active Proposal Card */}
         {liveState && (
-          <section className="rounded-2xl border border-zv-border bg-zv-surface p-5">
+          <section className="rounded-2xl border border-purple-500/30 bg-zv-surface/95 p-5 shadow-neon">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="max-w-3xl space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="rounded-md bg-zv-gold/15 px-2 py-0.5 font-mono font-bold text-zv-gold">
+                  <span className="rounded-md border border-purple-400/40 bg-purple-500/15 px-2 py-0.5 font-mono font-bold text-purple-200">
                     {liveState.bundle.proposal.id}
                   </span>
                   <span className="text-slate-400">
@@ -602,15 +800,15 @@ export function ZecVoiceApp() {
                   </span>
                 </div>
                 <h2 className="text-lg font-extrabold text-white">
-                  {localizedTitle}
+                  {displayTitle}
                 </h2>
                 <p className="text-xs leading-relaxed text-slate-300">
-                  {localizedDesc}
+                  {displayDesc}
                 </p>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="rounded-xl border border-zv-border bg-zv-bg/80 px-3.5 py-2.5">
+                <div className="rounded-xl border border-zv-border bg-zv-bg/90 px-3.5 py-2.5">
                   <p className="text-[11px] text-slate-400">
                     {t.eligibleVotersLabel}
                   </p>
@@ -618,11 +816,11 @@ export function ZecVoiceApp() {
                     {liveState.bundle.proposal.rosterSize}
                   </p>
                 </div>
-                <div className="rounded-xl border border-zv-border bg-zv-bg/80 px-3.5 py-2.5">
+                <div className="rounded-xl border border-purple-500/30 bg-zv-bg/90 px-3.5 py-2.5">
                   <p className="text-[11px] text-slate-400">
                     {t.castBallotsLabel}
                   </p>
-                  <p className="mt-0.5 font-mono text-lg font-bold text-zv-gold">
+                  <p className="mt-0.5 font-mono text-lg font-bold text-fuchsia-300">
                     {liveState.bundle.ballots.length} /{' '}
                     {liveState.bundle.proposal.rosterSize}
                   </p>
@@ -632,18 +830,18 @@ export function ZecVoiceApp() {
 
             <div className="mt-4 grid gap-2 border-t border-zv-border/70 pt-3 text-[11px] sm:grid-cols-2">
               <div className="flex items-center gap-2 overflow-hidden">
-                <Fingerprint className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <Fingerprint className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
                 <span className="shrink-0 text-slate-400">
                   {t.rosterRootLabel}:
                 </span>
-                <code className="truncate font-mono text-emerald-300">
+                <code className="truncate font-mono text-cyan-300">
                   {liveState.bundle.proposal.rosterMerkleRoot}
                 </code>
               </div>
               <div className="flex items-center gap-2 overflow-hidden">
-                <Lock className="h-3.5 w-3.5 shrink-0 text-zv-gold" />
+                <Lock className="h-3.5 w-3.5 shrink-0 text-purple-400" />
                 <span className="shrink-0 text-slate-400">Rules Hash:</span>
-                <code className="truncate font-mono text-slate-300">
+                <code className="truncate font-mono text-purple-200">
                   {liveState.bundle.proposal.rulesHash}
                 </code>
               </div>
@@ -654,15 +852,13 @@ export function ZecVoiceApp() {
         {/* TAB 1: Shielded Voting Booth */}
         {activeTab === 'vote' && liveState && (
           <div className="grid gap-6 lg:grid-cols-12">
-            {/* Left 7 cols: Credential + Private Choice */}
             <div className="space-y-5 lg:col-span-7">
               <div className="space-y-4 rounded-2xl border border-zv-border bg-zv-surface p-5">
                 <h3 className="flex items-center gap-2 text-sm font-bold text-white">
-                  <KeyRound className="h-4 w-4 text-zv-gold" />
+                  <KeyRound className="h-4 w-4 text-purple-400" />
                   {t.voterStationTitle}
                 </h3>
 
-                {/* Anonymous Voter Credential Picker */}
                 <div>
                   <label className="mb-1.5 block text-xs text-slate-400">
                     {t.selectCredentialLabel}
@@ -674,7 +870,7 @@ export function ZecVoiceApp() {
                       setGeneratedBallot(null);
                       setIngestResult(null);
                     }}
-                    className="w-full rounded-xl border border-zv-border bg-zv-bg px-3 py-2.5 font-mono text-xs text-white focus:border-zv-gold focus:outline-none"
+                    className="w-full rounded-xl border border-zv-border bg-zv-bg px-3 py-2.5 font-mono text-xs text-white focus:border-purple-400 focus:outline-none"
                   >
                     {liveState.demoVoterCredentials.map((cred, idx) => {
                       const alreadyVoted =
@@ -691,30 +887,29 @@ export function ZecVoiceApp() {
                   </select>
                 </div>
 
-                {/* Private Option Selection */}
                 <div className="space-y-2">
                   <p className="text-xs font-medium text-slate-300">
                     {t.chooseOptionLabel}
                   </p>
-                  {localizedOptions.map((opt, idx) => (
+                  {displayOptions.map((opt, idx) => (
                     <button
                       key={idx}
                       type="button"
                       onClick={() => setSelectedOptionIdx(idx)}
                       className={`flex w-full items-center justify-between gap-3 rounded-xl border p-3.5 text-left text-xs transition ${
                         selectedOptionIdx === idx
-                          ? 'border-zv-gold bg-zv-gold/10 text-white'
-                          : 'border-zv-border bg-zv-bg/70 text-slate-300 hover:border-zv-gold/40'
+                          ? 'border-purple-400 bg-purple-500/15 text-white shadow-[0_0_16px_rgba(168,85,247,0.2)]'
+                          : 'border-zv-border bg-zv-bg/75 text-slate-300 hover:border-purple-500/50'
                       }`}
                     >
                       <span className="font-medium">
-                        <strong className="mr-2 font-mono text-zv-gold">
+                        <strong className="mr-2 font-mono text-fuchsia-300">
                           #{idx + 1}
                         </strong>
                         {opt}
                       </span>
                       {selectedOptionIdx === idx && (
-                        <CheckCircle2 className="h-4 w-4 shrink-0 text-zv-gold" />
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-fuchsia-400" />
                       )}
                     </button>
                   ))}
@@ -724,14 +919,14 @@ export function ZecVoiceApp() {
                   type="button"
                   disabled={signing}
                   onClick={handleSignAndGenerateQr}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-zv-gold px-4 py-3 text-xs font-extrabold text-zv-bg shadow-lg shadow-zv-gold/15 transition hover:bg-zv-amber disabled:opacity-50"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 to-fuchsia-600 px-4 py-3 text-xs font-extrabold text-white shadow-neon transition hover:from-purple-500 hover:to-fuchsia-500 disabled:opacity-50"
                 >
                   <Lock className="h-4 w-4" />
                   {signing ? 'Signing ECDSA P-256...' : t.signAndSealBtn}
                 </button>
               </div>
 
-              {/* Manual Wallet Decrypted Memo Import */}
+              {/* Manual Wallet Decrypted Memo + Optional On-Chain TxID Import */}
               <form
                 onSubmit={handleManualWalletImport}
                 className="space-y-3 rounded-2xl border border-zv-border bg-zv-surface p-5"
@@ -744,7 +939,14 @@ export function ZecVoiceApp() {
                   value={walletMemoInput}
                   onChange={(e) => setWalletMemoInput(e.target.value)}
                   placeholder={t.pasteWalletMemoPlaceholder}
-                  className="w-full rounded-xl border border-zv-border bg-zv-bg p-3 font-mono text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-zv-gold focus:outline-none"
+                  className="w-full rounded-xl border border-zv-border bg-zv-bg p-3 font-mono text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={walletTxidInput}
+                  onChange={(e) => setWalletTxidInput(e.target.value)}
+                  placeholder="Optional 64-hex Zcash Testnet/Mainnet TxID (verified via live explorer)"
+                  className="w-full rounded-xl border border-zv-border bg-zv-bg px-3 py-2 font-mono text-[11px] text-cyan-200 placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
                 />
                 <button
                   type="submit"
@@ -767,7 +969,6 @@ export function ZecVoiceApp() {
               </form>
             </div>
 
-            {/* Right 5 cols: Signed Shielded ZIP-321 Ballot QR */}
             <div className="lg:col-span-5">
               {generatedBallot ? (
                 <BallotQrPanel
@@ -783,8 +984,8 @@ export function ZecVoiceApp() {
                   ingestResult={ingestResult}
                 />
               ) : (
-                <div className="flex h-full min-h-[340px] flex-col items-center justify-center rounded-2xl border border-dashed border-zv-border bg-zv-surface/60 p-8 text-center">
-                  <div className="mb-3 rounded-2xl bg-zv-gold/10 p-3.5 text-zv-gold">
+                <div className="flex h-full min-h-[340px] flex-col items-center justify-center rounded-2xl border border-dashed border-purple-500/35 bg-zv-surface/65 p-8 text-center">
+                  <div className="mb-3 rounded-2xl bg-purple-500/15 p-3.5 text-fuchsia-400 shadow-neon">
                     <Lock className="h-8 w-8" />
                   </div>
                   <p className="text-sm font-semibold text-white">
@@ -792,7 +993,7 @@ export function ZecVoiceApp() {
                   </p>
                   <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-400">
                     Select an eligible credential and choice on the left to
-                    produce an unforgeable ~225-byte Zcash shielded memo and
+                    produce an unforgeable ~227-byte Zcash shielded memo and
                     scannable ZIP-321 QR code.
                   </p>
                 </div>
@@ -801,7 +1002,7 @@ export function ZecVoiceApp() {
           </div>
         )}
 
-        {/* TAB 2: 8-Check Audit & Tamper Lab */}
+        {/* TAB 2: 10-Check Audit & Tamper Lab */}
         {activeTab === 'audit' && auditBundleView && (
           <AuditTamperLab
             bundle={auditBundleView}
@@ -817,6 +1018,13 @@ export function ZecVoiceApp() {
         {/* TAB 3: Protocol & Trust Model */}
         {activeTab === 'protocol' && <ProtocolTrustTab />}
       </main>
+
+      <CreateElectionModal
+        open={showCreateModal}
+        network={network}
+        onClose={() => setShowCreateModal(false)}
+        onCreate={handleCreateCustomElection}
+      />
     </div>
   );
 }

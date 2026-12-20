@@ -4,6 +4,7 @@ import {
   AlertOctagon,
   CheckCircle2,
   Download,
+  ExternalLink,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
@@ -57,16 +58,20 @@ export function AuditTamperLab({
   };
 
   const totalValid = report?.validBallotCount ?? 0;
+  const explorerBase =
+    bundle.proposal.network === 'mainnet'
+      ? 'https://mainnet.zcashexplorer.app/transactions/'
+      : 'https://testnet.zcashexplorer.app/transactions/';
 
   return (
     <div className="space-y-5">
-      {/* Top Verdict Banner */}
+      {/* Verdict Banner */}
       {report && (
         <div
           className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border p-5 ${
             report.allPassed
-              ? 'border-emerald-500/40 bg-emerald-500/10'
-              : 'border-rose-500/60 bg-rose-500/15'
+              ? 'border-emerald-500/40 bg-emerald-500/10 shadow-[0_0_24px_rgba(16,185,129,0.16)]'
+              : 'border-rose-500/60 bg-rose-500/15 shadow-[0_0_28px_rgba(244,63,94,0.22)]'
           }`}
         >
           <div className="flex items-start gap-3">
@@ -91,7 +96,7 @@ export function AuditTamperLab({
                 {bundle.proposal.rosterSize})
               </p>
               {activeAttackBanner && (
-                <p className="mt-2 rounded-lg bg-rose-950/70 px-3 py-1.5 text-xs font-medium text-rose-200">
+                <p className="mt-2 rounded-lg bg-rose-950/75 px-3 py-1.5 text-xs font-medium text-rose-200">
                   {activeAttackBanner}
                 </p>
               )}
@@ -112,12 +117,12 @@ export function AuditTamperLab({
             <button
               type="button"
               onClick={handleDownload}
-              className="flex items-center gap-1.5 rounded-lg border border-zv-border bg-zv-card px-3 py-2 text-xs font-medium text-slate-100 hover:border-zv-gold/60"
+              className="flex items-center gap-1.5 rounded-lg border border-purple-500/40 bg-zv-card px-3 py-2 text-xs font-medium text-purple-100 hover:border-fuchsia-400"
             >
               <Download className="h-3.5 w-3.5" />
               {t.exportAuditBtn}
             </button>
-            <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-zv-border bg-zv-card px-3 py-2 text-xs font-medium text-slate-200 hover:border-zv-gold/60">
+            <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-zv-border bg-zv-card px-3 py-2 text-xs font-medium text-slate-200 hover:border-purple-400">
               <Upload className="h-3.5 w-3.5" />
               Verify Uploaded JSON
               <input
@@ -131,68 +136,76 @@ export function AuditTamperLab({
         </div>
       )}
 
-      {/* Adversarial Tamper Simulator */}
-      <div className="rounded-2xl border border-rose-500/35 bg-zv-surface p-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="flex items-center gap-2 text-sm font-bold text-white">
-              <ShieldAlert className="h-4 w-4 text-rose-400" />
-              {t.tamperLabTitle}
-            </h3>
-            <p className="mt-0.5 text-xs text-slate-400">{t.tamperLabDesc}</p>
-          </div>
+      {/* 5-Attack Adversarial Tamper Simulator */}
+      <div className="rounded-2xl border border-rose-500/40 bg-zv-surface p-5">
+        <div className="mb-3">
+          <h3 className="flex items-center gap-2 text-sm font-bold text-white">
+            <ShieldAlert className="h-4 w-4 text-rose-400" />
+            {t.tamperLabTitle}
+          </h3>
+          <p className="mt-0.5 text-xs text-slate-400">{t.tamperLabDesc}</p>
         </div>
 
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
           <button
             type="button"
             onClick={() => onRunAttack('flip_vote')}
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-3 text-left transition hover:bg-rose-500/20"
+            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-3 text-left transition hover:border-rose-400 hover:bg-rose-500/20"
           >
             <p className="text-xs font-bold text-rose-200">{t.attackFlip}</p>
             <p className="mt-0.5 text-[11px] text-rose-300/80">
-              Alters choice without private key → caught by ECDSA P-256
+              Caught by Check #5 (ECDSA P-256)
             </p>
           </button>
 
           <button
             type="button"
             onClick={() => onRunAttack('double_vote')}
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-3 text-left transition hover:bg-rose-500/20"
+            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-3 text-left transition hover:border-rose-400 hover:bg-rose-500/20"
           >
             <p className="text-xs font-bold text-rose-200">{t.attackDouble}</p>
             <p className="mt-0.5 text-[11px] text-rose-300/80">
-              Replays voter credential → caught by Nullifier Deduplication
+              Caught by Check #7 (Nullifier)
             </p>
           </button>
 
           <button
             type="button"
             onClick={() => onRunAttack('stuff_fake_voter')}
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-3 text-left transition hover:bg-rose-500/20"
+            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-3 text-left transition hover:border-rose-400 hover:bg-rose-500/20"
           >
             <p className="text-xs font-bold text-rose-200">{t.attackStuff}</p>
             <p className="mt-0.5 text-[11px] text-rose-300/80">
-              Injects outsider keypair → caught by Merkle Root Proof
+              Caught by Check #6 (Merkle Root)
             </p>
           </button>
 
           <button
             type="button"
             onClick={() => onRunAttack('inflate_tally')}
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-3 text-left transition hover:bg-rose-500/20"
+            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-3 text-left transition hover:border-rose-400 hover:bg-rose-500/20"
           >
             <p className="text-xs font-bold text-rose-200">{t.attackInflate}</p>
             <p className="mt-0.5 text-[11px] text-rose-300/80">
-              Bumps reported winner +1 → caught by Tally Recomputation
+              Caught by Check #10 (Tally)
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onRunAttack('rewrite_rules')}
+            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-3 text-left transition hover:border-rose-400 hover:bg-rose-500/20"
+          >
+            <p className="text-xs font-bold text-rose-200">{t.attackRules}</p>
+            <p className="mt-0.5 text-[11px] text-rose-300/80">
+              Caught by Check #1 (Rules Hash)
             </p>
           </button>
         </div>
       </div>
 
-      {/* Recomputed Tally + 8-Check Checklist */}
+      {/* Tally + 10 Independent Checks */}
       <div className="grid gap-5 lg:grid-cols-12">
-        {/* Tally Comparison */}
         <div className="space-y-4 rounded-2xl border border-zv-border bg-zv-surface p-5 lg:col-span-5">
           <h3 className="text-sm font-semibold text-white">
             Verified Tally Breakdown
@@ -212,20 +225,20 @@ export function AuditTamperLab({
                   className={`rounded-xl border p-3.5 ${
                     mismatch
                       ? 'border-rose-500/60 bg-rose-500/10'
-                      : 'border-zv-border bg-zv-bg/70'
+                      : 'border-zv-border bg-zv-bg/80'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2 text-xs">
                     <span className="font-medium text-slate-100">
                       Option {idx + 1}: {opt}
                     </span>
-                    <span className="whitespace-nowrap font-mono font-bold text-zv-gold">
+                    <span className="whitespace-nowrap font-mono font-bold text-purple-300">
                       {verifiedCount} ({pct}%)
                     </span>
                   </div>
                   <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-zv-surface">
                     <div
-                      className="h-full rounded-full bg-zv-gold transition-all"
+                      className="h-full rounded-full bg-gradient-to-r from-purple-500 to-fuchsia-400 transition-all"
                       style={{ width: `${pct}%` }}
                     />
                   </div>
@@ -241,10 +254,9 @@ export function AuditTamperLab({
           </div>
         </div>
 
-        {/* 8 Independent Cryptographic Checks */}
         <div className="rounded-2xl border border-zv-border bg-zv-surface p-5 lg:col-span-7">
           <h3 className="mb-3 text-sm font-semibold text-white">
-            8 Independent Cryptographic Verification Checks
+            10 Independent Cryptographic Verification Checks
           </h3>
           <div className="space-y-2">
             {(report?.checks ?? []).map((chk) => (
@@ -287,7 +299,7 @@ export function AuditTamperLab({
                   </span>
                 </div>
                 {chk.details.length > 0 && !chk.passed && (
-                  <ul className="mt-2 space-y-1 rounded-lg bg-black/30 p-2 font-mono text-[10px] text-rose-200">
+                  <ul className="mt-2 space-y-1 rounded-lg bg-black/40 p-2 font-mono text-[10px] text-rose-200">
                     {chk.details.map((d, i) => (
                       <li key={i}>• {d}</li>
                     ))}
@@ -299,7 +311,7 @@ export function AuditTamperLab({
         </div>
       </div>
 
-      {/* Anonymized Ballot Ledger */}
+      {/* Decrypted Ballot Ledger */}
       {report && (
         <div className="rounded-2xl border border-zv-border bg-zv-surface p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -307,9 +319,9 @@ export function AuditTamperLab({
               Decrypted Shielded Ballot Ledger (Zero Voter Identities Exposed)
             </h3>
             <span className="text-[11px] text-slate-400">
-              CLI verification:{' '}
-              <code className="rounded bg-zv-bg px-1.5 py-0.5 font-mono text-zv-gold">
-                npm run verify-audit file.zecvoice-audit.json
+              CLI:{' '}
+              <code className="rounded bg-zv-bg px-1.5 py-0.5 font-mono text-purple-300">
+                npm run verify-audit -- samples/osi-almaty-42.zecvoice-audit.json
               </code>
             </span>
           </div>
@@ -321,10 +333,10 @@ export function AuditTamperLab({
                   <th className="pb-2 pr-3">Ballot</th>
                   <th className="pb-2 pr-3">Choice</th>
                   <th className="pb-2 pr-3">Proposal Nullifier</th>
-                  <th className="pb-2 pr-3 text-center">ECDSA Sig</th>
-                  <th className="pb-2 pr-3 text-center">Merkle Root</th>
+                  <th className="pb-2 pr-3 text-center">ECDSA</th>
+                  <th className="pb-2 pr-3 text-center">Merkle</th>
                   <th className="pb-2 pr-3 text-center">Unique</th>
-                  <th className="pb-2">Status</th>
+                  <th className="pb-2">Source / TxID</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zv-border/50">
@@ -336,12 +348,12 @@ export function AuditTamperLab({
                     <td className="whitespace-nowrap py-2.5 pr-3 font-mono font-semibold text-white">
                       {row.ballotId}
                     </td>
-                    <td className="whitespace-nowrap py-2.5 pr-3 font-mono text-zv-gold">
+                    <td className="whitespace-nowrap py-2.5 pr-3 font-mono text-purple-300">
                       {row.optionIndex !== undefined
                         ? `Opt ${row.optionIndex + 1}`
                         : '—'}
                     </td>
-                    <td className="py-2.5 pr-3 font-mono text-[11px] text-sky-300">
+                    <td className="py-2.5 pr-3 font-mono text-[11px] text-cyan-300">
                       {row.nullifier ? `${row.nullifier.slice(0, 18)}...` : '—'}
                     </td>
                     <td className="py-2.5 pr-3 text-center font-mono">
@@ -366,13 +378,25 @@ export function AuditTamperLab({
                       )}
                     </td>
                     <td className="py-2.5 text-[11px]">
-                      {row.valid ? (
-                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
-                          Verified
-                        </span>
-                      ) : (
+                      {!row.valid ? (
                         <span className="text-rose-300">
                           {row.errors[0] || 'Rejected'}
+                        </span>
+                      ) : row.txid ? (
+                        <a
+                          href={`${explorerBase}${row.txid}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 font-mono text-fuchsia-300 hover:underline"
+                        >
+                          tx:{row.txid.slice(0, 10)}...
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      ) : (
+                        <span className="rounded-full bg-purple-500/15 px-2 py-0.5 text-purple-200">
+                          {row.source === 'zcash_decrypted_memo'
+                            ? 'Wallet Memo'
+                            : 'Crypto Fixture'}
                         </span>
                       )}
                     </td>

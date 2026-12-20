@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildBallotBoxTestnetUA,
+  buildSampleTestnetUivk,
   convertBits,
+  detectSpendKeyOrSeedLeak,
   encodeBase58Check,
   encodeBech32,
+  isValidTxid,
+  validateUnifiedViewingKey,
   validateZcashAddress,
 } from '../zcash/address';
 import {
@@ -32,6 +36,7 @@ import {
   verifyElectionBundle,
 } from './audit';
 import {
+  createCustomElection,
   createLiveElectionFromTemplate,
   KAZAKHSTAN_TEMPLATES,
 } from './presets';
@@ -50,7 +55,7 @@ function makeValidSapling(hrp: 'zs' | 'ztestsapling'): string {
   return encodeBech32(hrp, convertBits(Array.from(payload), 8, 5, true)!, 'bech32');
 }
 
-describe('Zcash Shielded Ballot Box & ZIP-321 Guarantees', () => {
+describe('Zcash Shielded Ballot Box, Viewing Key & Spend-Key Safety', () => {
   it('accepts valid testnet Unified and Sapling ballot boxes', () => {
     const ua = buildBallotBoxTestnetUA('TEST-BOX-1');
     const rUa = validateZcashAddress(ua, 'testnet');
@@ -78,11 +83,41 @@ describe('Zcash Shielded Ballot Box & ZIP-321 Guarantees', () => {
     ).toThrow(/shielded/i);
   });
 
+  it('validates Bech32m Unified Viewing Keys and blocks network mismatches', () => {
+    const uivk = buildSampleTestnetUivk('TEST-UIVK');
+    const ok = validateUnifiedViewingKey(uivk, 'testnet');
+    expect(ok.valid).toBe(true);
+    expect(ok.keyType).toBe('uivk');
+    expect(ok.network).toBe('testnet');
+
+    const mismatch = validateUnifiedViewingKey(uivk, 'mainnet');
+    expect(mismatch.valid).toBe(false);
+    expect(mismatch.error).toContain('Network mismatch');
+  });
+
+  it('actively blocks spending keys and 12/24-word seed phrases from leaking', () => {
+    const spendKey = 'secret-extended-key-main1qfakeexamplekey';
+    expect(detectSpendKeyOrSeedLeak(spendKey)).toContain('SECURITY BLOCK');
+    const vkCheck = validateUnifiedViewingKey(spendKey, 'mainnet');
+    expect(vkCheck.valid).toBe(false);
+    expect(vkCheck.keyType).toBe('spend_key_danger');
+
+    const mnemonic =
+      'abandon ability able about above absent absorb abstract absurd abuse access accident';
+    expect(detectSpendKeyOrSeedLeak(mnemonic)).toContain('seed phrase');
+    expect(validateZcashAddress(mnemonic).valid).toBe(false);
+  });
+
   it('rejects network mismatch and corrupted Bech32m checksums', () => {
     const ua = buildBallotBoxTestnetUA('TEST-BOX-2');
     expect(validateZcashAddress(ua, 'mainnet').valid).toBe(false);
     const corrupted = ua.slice(0, -1) + (ua.endsWith('q') ? 'p' : 'q');
     expect(validateZcashAddress(corrupted, 'testnet').valid).toBe(false);
+  });
+
+  it('validates 64-hex Zcash TxIDs strictly', () => {
+    expect(isValidTxid('a1b2c3d4'.repeat(8))).toBe(true);
+    expect(isValidTxid('short-txid')).toBe(false);
   });
 
   it('encodes and round-trips signed ballots cleanly inside ZIP-321 (<= 512 bytes)', async () => {
@@ -125,7 +160,6 @@ describe('Domain-Separated Merkle Tree for Anonymous Voter Rosters', () => {
       expect(verifyMerkleProof(c, proof.siblings, tree.root)).toBe(true);
     }
 
-    // Outsider commitment must fail verification against locked root
     const outsider = 'ff'.repeat(32);
     const stolenProof = getMerkleProof(tree, commitments[0])!;
     expect(verifyMerkleProof(outsider, stolenProof.siblings, tree.root)).toBe(
@@ -163,7 +197,6 @@ describe('ECDSA P-256 Ballot Signatures & Proposal-Scoped Nullifiers', () => {
     expect(ok.signatureValid).toBe(true);
     expect(ok.nullifierValid).toBe(true);
 
-    // Flip choice from 0 to 2
     const tamperedMemo = signed.memo.replace('|0|', '|2|');
     const tamperedParsed = parseBallotMemo(tamperedMemo);
     const bad = await verifyBallotSignatureAndNullifier(tamperedParsed);
@@ -188,21 +221,38 @@ describe('ECDSA P-256 Ballot Signatures & Proposal-Scoped Nullifiers', () => {
   });
 });
 
-describe('8-Check Independent Election Auditor & Adversarial Attacks', () => {
-  it('passes all 8/8 checks on a clean cryptographic Almaty ОСИ election', async () => {
+describe('10-Check Independent Election Auditor & 5 Adversarial Attacks', () => {
+  it('passes all 10/10 checks on a clean cryptographic Almaty ОСИ election', async () => {
     const live = await createLiveElectionFromTemplate({
       template: KAZAKHSTAN_TEMPLATES[0],
       preCastCount: 8,
     });
     const report = await verifyElectionBundle(live.bundle);
     expect(report.allPassed).toBe(true);
-    expect(report.passedCount).toBe(8);
-    expect(report.totalChecks).toBe(8);
+    expect(report.passedCount).toBe(10);
+    expect(report.totalChecks).toBe(10);
     expect(report.validBallotCount).toBe(8);
     expect(report.rejectedBallotCount).toBe(0);
   });
 
-  it('Attack 1 (Flip 1 Vote): caught immediately by Check 4 (ECDSA_SIG)', async () => {
+  it('creates custom elections that immediately pass 10/10 audit checks', async () => {
+    const custom = await createCustomElection({
+      title: 'KBTU Lab Grant',
+      organization: 'KBTU Council',
+      description: 'Anonymous lab funding vote',
+      options: ['AI Lab', 'Security Lab'],
+      rosterSize: 6,
+      network: 'testnet',
+      ballotBoxAddress: buildBallotBoxTestnetUA('KBTU-CUSTOM'),
+      viewingKeyReference: buildSampleTestnetUivk('KBTU-UIVK'),
+    });
+    const report = await verifyElectionBundle(custom.bundle);
+    expect(report.allPassed).toBe(true);
+    expect(report.passedCount).toBe(10);
+    expect(custom.bundle.proposal.rosterSize).toBe(6);
+  });
+
+  it('Attack 1 (Flip 1 Vote): caught immediately by Check #5 (ECDSA_SIG)', async () => {
     const live = await createLiveElectionFromTemplate({
       template: KAZAKHSTAN_TEMPLATES[0],
       preCastCount: 6,
@@ -210,11 +260,10 @@ describe('8-Check Independent Election Auditor & Adversarial Attacks', () => {
     const { tampered } = await applyTamperAttack(live.bundle, 'flip_vote');
     const report = await verifyElectionBundle(tampered);
     expect(report.allPassed).toBe(false);
-    const sigCheck = report.checks.find((c) => c.code === 'ECDSA_SIG')!;
-    expect(sigCheck.passed).toBe(false);
+    expect(report.checks.find((c) => c.code === 'ECDSA_SIG')!.passed).toBe(false);
   });
 
-  it('Attack 2 (Double-Vote): caught immediately by Check 6 (NULLIFIER_UNIQUE)', async () => {
+  it('Attack 2 (Double-Vote): caught immediately by Check #7 (NULLIFIER_UNIQUE)', async () => {
     const live = await createLiveElectionFromTemplate({
       template: KAZAKHSTAN_TEMPLATES[0],
       preCastCount: 6,
@@ -222,26 +271,21 @@ describe('8-Check Independent Election Auditor & Adversarial Attacks', () => {
     const { tampered } = await applyTamperAttack(live.bundle, 'double_vote');
     const report = await verifyElectionBundle(tampered);
     expect(report.allPassed).toBe(false);
-    const nullCheck = report.checks.find((c) => c.code === 'NULLIFIER_UNIQUE')!;
-    expect(nullCheck.passed).toBe(false);
+    expect(report.checks.find((c) => c.code === 'NULLIFIER_UNIQUE')!.passed).toBe(false);
   });
 
-  it('Attack 3 (Stuff Fake Voter): caught immediately by Check 5 (MERKLE_ROSTER)', async () => {
+  it('Attack 3 (Stuff Fake Voter): caught immediately by Check #6 (MERKLE_ROSTER)', async () => {
     const live = await createLiveElectionFromTemplate({
       template: KAZAKHSTAN_TEMPLATES[0],
       preCastCount: 6,
     });
-    const { tampered } = await applyTamperAttack(
-      live.bundle,
-      'stuff_fake_voter'
-    );
+    const { tampered } = await applyTamperAttack(live.bundle, 'stuff_fake_voter');
     const report = await verifyElectionBundle(tampered);
     expect(report.allPassed).toBe(false);
-    const merkleCheck = report.checks.find((c) => c.code === 'MERKLE_ROSTER')!;
-    expect(merkleCheck.passed).toBe(false);
+    expect(report.checks.find((c) => c.code === 'MERKLE_ROSTER')!.passed).toBe(false);
   });
 
-  it('Attack 4 (Inflate Tally +1): caught immediately by Check 8 (TALLY_MATCH)', async () => {
+  it('Attack 4 (Inflate Tally +1): caught immediately by Check #10 (TALLY_MATCH)', async () => {
     const live = await createLiveElectionFromTemplate({
       template: KAZAKHSTAN_TEMPLATES[0],
       preCastCount: 6,
@@ -249,25 +293,48 @@ describe('8-Check Independent Election Auditor & Adversarial Attacks', () => {
     const { tampered } = await applyTamperAttack(live.bundle, 'inflate_tally');
     const report = await verifyElectionBundle(tampered);
     expect(report.allPassed).toBe(false);
-    const tallyCheck = report.checks.find((c) => c.code === 'TALLY_MATCH')!;
-    expect(tallyCheck.passed).toBe(false);
+    expect(report.checks.find((c) => c.code === 'TALLY_MATCH')!.passed).toBe(false);
   });
 
-  it('catches tampered proposal title/rules via Check 1 (RULES_HASH)', async () => {
+  it('Attack 5 (Rewrite Rules): caught immediately by Check #1 (RULES_HASH)', async () => {
     const live = await createLiveElectionFromTemplate({
       template: KAZAKHSTAN_TEMPLATES[1],
       preCastCount: 4,
     });
-    const altered = JSON.parse(JSON.stringify(live.bundle));
-    altered.proposal.title = 'Secretly rewritten proposal title';
-    const report = await verifyElectionBundle(altered);
+    const { tampered } = await applyTamperAttack(live.bundle, 'rewrite_rules');
+    const report = await verifyElectionBundle(tampered);
     expect(report.allPassed).toBe(false);
-    expect(report.checks.find((c) => c.code === 'RULES_HASH')!.passed).toBe(
+    expect(report.checks.find((c) => c.code === 'RULES_HASH')!.passed).toBe(false);
+    expect(computeProposalRulesHash(tampered.proposal)).not.toBe(
+      tampered.proposal.rulesHash
+    );
+  });
+
+  it('Check #3 catches leaked spending keys inside audit bundles', async () => {
+    const live = await createLiveElectionFromTemplate({
+      template: KAZAKHSTAN_TEMPLATES[0],
+      preCastCount: 3,
+    });
+    const leaked = JSON.parse(JSON.stringify(live.bundle));
+    leaked.proposal.viewingKeyReference = 'secret-extended-key-test1leaked';
+    const report = await verifyElectionBundle(leaked);
+    expect(report.allPassed).toBe(false);
+    expect(report.checks.find((c) => c.code === 'VIEWING_KEY_SAFE')!.passed).toBe(
       false
     );
-    // Recomputing rulesHash confirms mismatch
-    expect(computeProposalRulesHash(altered.proposal)).not.toBe(
-      altered.proposal.rulesHash
-    );
+  });
+
+  it('Check #9 catches malformed and replayed on-chain TxIDs', async () => {
+    const live = await createLiveElectionFromTemplate({
+      template: KAZAKHSTAN_TEMPLATES[0],
+      preCastCount: 3,
+    });
+    const badTx = JSON.parse(JSON.stringify(live.bundle));
+    const tx = 'deadbeef'.repeat(8);
+    badTx.ballots[0].txid = tx;
+    badTx.ballots[1].txid = tx; // Duplicate TxID replay!
+    const report = await verifyElectionBundle(badTx);
+    expect(report.allPassed).toBe(false);
+    expect(report.checks.find((c) => c.code === 'ONCHAIN_TXID')!.passed).toBe(false);
   });
 });

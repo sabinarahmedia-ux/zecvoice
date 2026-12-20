@@ -1,6 +1,12 @@
 /**
- * Pure TypeScript Zcash address validator & privacy classifier.
- * Supports Bech32m (ZIP-316 Unified), Bech32 (Sapling), and Base58Check (Transparent).
+ * Pure TypeScript Zcash address & viewing-key validator + spend-key leak guard.
+ *
+ * Implements:
+ * - Bech32m (ZIP-316) checksum validation for Unified Addresses (u1 / utest1)
+ * - Bech32m (ZIP-316) checksum validation for Unified Viewing Keys (uview1 / uviewtest1 / uivk1 / uivktest1)
+ * - Bech32 (BIP-173) checksum validation for Sapling addresses (zs1 / ztestsapling1)
+ * - Base58Check (double-SHA256) checksum validation for Transparent addresses (t1 / t3 / tm / t2)
+ * - Active Spend-Key & BIP-39 Mnemonic Leak Guard (blocks accidental secret paste!)
  */
 
 export type ZcashNetwork = 'mainnet' | 'testnet';
@@ -20,6 +26,14 @@ export interface AddressValidationResult {
   privacy: PrivacyLevel;
   warnings: string[];
   error?: string;
+}
+
+export interface ViewingKeyValidationResult {
+  valid: boolean;
+  keyType: 'ufvk' | 'uivk' | 'placeholder' | 'spend_key_danger' | 'invalid';
+  network: ZcashNetwork | null;
+  error?: string;
+  warning?: string;
 }
 
 const BECH32_CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
@@ -54,7 +68,7 @@ export function decodeBech32(str: string): {
   data: number[];
   encoding: 'bech32' | 'bech32m';
 } | null {
-  if (str.length < 8 || str.length > 512) return null;
+  if (str.length < 8 || str.length > 1024) return null;
   let hasLower = false;
   let hasUpper = false;
   for (let i = 0; i < str.length; i++) {
@@ -279,6 +293,115 @@ export function encodeBase58Check(payload: Uint8Array): string {
   );
 }
 
+/**
+ * Detects dangerous secret material (Sapling/Orchard spending keys or 12/24-word seed phrases)
+ * so ZecVoice actively refuses to accept or publish spend authority!
+ */
+export function detectSpendKeyOrSeedLeak(raw: string): string | null {
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith('secret-extended-key-main') ||
+    lower.startsWith('secret-extended-key-test') ||
+    lower.startsWith('zprv') ||
+    lower.startsWith('xprv')
+  ) {
+    return 'SECURITY BLOCK: Spend key detected! Never paste spending keys into a public audit tool — use a read-only Unified Viewing Key (uview1 / uviewtest1 / uivk1 / uivktest1).';
+  }
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (
+    (words.length === 12 || words.length === 24) &&
+    words.every((w) => /^[a-z]{3,10}$/.test(w))
+  ) {
+    return 'SECURITY BLOCK: Possible 12/24-word recovery seed phrase detected! Never paste seed phrases here.';
+  }
+  return null;
+}
+
+/**
+ * Validates a Zcash Unified Full/Incoming Viewing Key (ZIP-316 Bech32m) and
+ * blocks any accidental spending key or mnemonic paste.
+ */
+export function validateUnifiedViewingKey(
+  rawKey: string | undefined,
+  expectedNetwork?: ZcashNetwork
+): ViewingKeyValidationResult {
+  const key = (rawKey ?? '').trim();
+  if (!key) {
+    return {
+      valid: true,
+      keyType: 'placeholder',
+      network: expectedNetwork ?? null,
+      warning: 'No viewing key attached yet (attach uviewtest1/uivktest1 at election close).',
+    };
+  }
+
+  const danger = detectSpendKeyOrSeedLeak(key);
+  if (danger) {
+    return {
+      valid: false,
+      keyType: 'spend_key_danger',
+      network: null,
+      error: danger,
+    };
+  }
+
+  const decoded = decodeBech32(key);
+  if (!decoded || decoded.encoding !== 'bech32m') {
+    return {
+      valid: false,
+      keyType: 'invalid',
+      network: null,
+      error: 'Viewing key must be a valid Bech32m-encoded ZIP-316 UFVK (uview1/uviewtest1) or UIVK (uivk1/uivktest1).',
+    };
+  }
+
+  const bytes = convertBits(decoded.data, 5, 8, false);
+  if (!bytes || bytes.length < 48) {
+    return {
+      valid: false,
+      keyType: 'invalid',
+      network: null,
+      error: 'Viewing key payload is shorter than ZIP-316 minimum.',
+    };
+  }
+
+  const hrpMap: Record<
+    string,
+    { keyType: 'ufvk' | 'uivk'; network: ZcashNetwork }
+  > = {
+    uview: { keyType: 'ufvk', network: 'mainnet' },
+    uviewtest: { keyType: 'ufvk', network: 'testnet' },
+    uivk: { keyType: 'uivk', network: 'mainnet' },
+    uivktest: { keyType: 'uivk', network: 'testnet' },
+  };
+
+  const matched = hrpMap[decoded.hrp];
+  if (!matched) {
+    return {
+      valid: false,
+      keyType: 'invalid',
+      network: null,
+      error: `Unrecognized viewing key HRP "${decoded.hrp}". Expected uview, uviewtest, uivk, or uivktest.`,
+    };
+  }
+
+  if (expectedNetwork && matched.network !== expectedNetwork) {
+    return {
+      valid: false,
+      keyType: matched.keyType,
+      network: matched.network,
+      error: `Network mismatch: viewing key is for ${matched.network}, election requires ${expectedNetwork}.`,
+    };
+  }
+
+  return {
+    valid: true,
+    keyType: matched.keyType,
+    network: matched.network,
+  };
+}
+
 export function validateZcashAddress(
   rawAddress: string,
   expectedNetwork?: ZcashNetwork
@@ -294,6 +417,19 @@ export function validateZcashAddress(
       privacy: 'invalid',
       warnings,
       error: 'Address is empty.',
+    };
+  }
+
+  const leak = detectSpendKeyOrSeedLeak(address);
+  if (leak) {
+    return {
+      valid: false,
+      address,
+      type: 'unknown',
+      network: null,
+      privacy: 'invalid',
+      warnings,
+      error: leak,
     };
   }
 
@@ -451,4 +587,18 @@ export function buildBallotBoxTestnetUA(seedTag = 'ZECVOICE-OSI-ALMATY-2026'): s
   payload.set(hrpBytes, 32);
   const fiveBit = convertBits(Array.from(payload), 8, 5, true)!;
   return encodeBech32('utest', fiveBit, 'bech32m');
+}
+
+export function buildSampleTestnetUivk(seedTag = 'ZECVOICE-UIVK-ALMATY-2026'): string {
+  const payload = new Uint8Array(64);
+  const h1 = sha256Bytes(new TextEncoder().encode(seedTag));
+  const h2 = sha256Bytes(new TextEncoder().encode(`${seedTag}-PART2`));
+  payload.set(h1, 0);
+  payload.set(h2, 32);
+  const fiveBit = convertBits(Array.from(payload), 8, 5, true)!;
+  return encodeBech32('uivktest', fiveBit, 'bech32m');
+}
+
+export function isValidTxid(txid: string): boolean {
+  return /^[a-fA-F0-9]{64}$/.test(txid.trim());
 }

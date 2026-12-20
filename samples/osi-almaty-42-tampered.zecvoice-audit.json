@@ -1,0 +1,245 @@
+{
+  "schemaVersion": "zecvoice-audit-v1",
+  "proposal": {
+    "id": "OSI-ALMATY-42",
+    "title": "Approve 14.5M ₸ Elevator & Roof Renovation Tender",
+    "organization": "ОСИ «Алатау-42» (Almaty)",
+    "description": "Coercion-resistant apartment owners vote. Ballots stay encrypted in Zcash shielded memos until closing.",
+    "options": [
+      "Contractor A — 14.5M ₸ (24-month warranty, itemized audit)",
+      "Contractor B — 12.8M ₸ (12-month warranty)",
+      "Reject both bids & demand open re-tender"
+    ],
+    "network": "testnet",
+    "ballotBoxAddress": "utest1xxfppgwwlmy2lyjegzpde3jsyxcn38df683npgyu88q0twq0dgs82ar9wd6qqqqqqqqqqqqqqqqqq7lmrx4",
+    "viewingKeyReference": "uivktest19y8hc509sdl9smgnqly47wrpxhjmfzfr5kwcgajvllfa8xnvlazktx60lfm7e0vc49n4d39lw8vvxl9m599vy6wk874u29zrtma7zfgcum5ua",
+    "createdAt": "2026-12-20T10:00:00.000Z",
+    "closesAt": "2026-12-22T10:00:00.000Z",
+    "rosterMerkleRoot": "4575ff75e72e3bf49ab6b7c4de50c41f989e7894a33763cd1636c08f09b16414",
+    "rosterSize": 12,
+    "rulesHash": "47019d7c775d8062805a23227e5ce47a2d85eac76f37275df3cb609bd2c8e431"
+  },
+  "ballots": [
+    {
+      "id": "BAL-001",
+      "memo": "ZV1|OSI-ALMATY-42|1|d7d24998c411cdf53fe53b9b6049c6c8|BAA1vcHES-Tl9LJKoY9X5AjmSoOkk1Bkls_hDkqGAubzRuX07WXbraTlcW7YEt1f5AMYMYEL0Heqff_j1jmb6NA|aKXoQWSNyxWTl8iq5a9Q98MN1JHTBgDEB9TpnuUTrEDHxD-8VanLqVEV43AzcxI1-d_5ovxNscqBw6gA193V2Q",
+      "castAt": "2026-12-20T11:00:00.000Z",
+      "source": "demo_cryptographic_fixture",
+      "merkleProof": [
+        {
+          "hash": "b44719cc2598eb4875da442e7c2274d4876c85d2c925ddb282ca31313ff2a4b3",
+          "position": "right"
+        },
+        {
+          "hash": "2ad30451ee5c98c458f759e7e347c7fa3d3229c83fc8cfb58f58fc4a400c266b",
+          "position": "right"
+        },
+        {
+          "hash": "dc0f75ae81cc61750b55b36517c9019a7d88e0add10cc40409a04cd8419a3f9d",
+          "position": "right"
+        },
+        {
+          "hash": "1a6ba8e457356343f75e7e0fb4ce33f513a6548aefb722162450f1acdfc5bf6f",
+          "position": "right"
+        }
+      ]
+    },
+    {
+      "id": "BAL-002",
+      "memo": "ZV1|OSI-ALMATY-42|2|8a42e9f0b9a2771867f5fb96d5501000|BAKAfsKBN6eZOXtkPG8AWQKlUJFotrlhnk_GGeQYD3YCXAIoZ4idk6bK6SqC_Q1Mnv6IJMK721cSXdvJByylXyI|vSoNb34l-b33alPS8plAX2taJ5viP_ZRn5cMNYyOO29c4Fw5803UsuIYOkn68wYnMSLgiMizOU1eDWYjBP7mAQ",
+      "castAt": "2026-12-20T11:05:00.000Z",
+      "source": "demo_cryptographic_fixture",
+      "merkleProof": [
+        {
+          "hash": "9d69e87a3a780e8fc51453084a206f0988157ee9f409881f64b2434ae7bf31f4",
+          "position": "left"
+        },
+        {
+          "hash": "2ad30451ee5c98c458f759e7e347c7fa3d3229c83fc8cfb58f58fc4a400c266b",
+          "position": "right"
+        },
+        {
+          "hash": "dc0f75ae81cc61750b55b36517c9019a7d88e0add10cc40409a04cd8419a3f9d",
+          "position": "right"
+        },
+        {
+          "hash": "1a6ba8e457356343f75e7e0fb4ce33f513a6548aefb722162450f1acdfc5bf6f",
+          "position": "right"
+        }
+      ]
+    },
+    {
+      "id": "BAL-003",
+      "memo": "ZV1|OSI-ALMATY-42|0|2a4590f35241be764d8c21ca8f0f56c1|BM-y1EeU1K7VrL4uFq_RhqETedaCWVRp-BNS0sk_9YyF9B1Lh2J4w6yyu8XjV-SduUsmd-p9dbpeDdORgkov9BE|UnScTWqzXSnnBcNKq5JxC3dHb-OyPTanoRf_-hv_RpNke0Zp90Z6fOGahfFRusKfeCoN6u0C4Oj4FSzWlodycQ",
+      "castAt": "2026-12-20T11:10:00.000Z",
+      "source": "demo_cryptographic_fixture",
+      "merkleProof": [
+        {
+          "hash": "fc4cfd696d1712389cdbeed173792342399cbb592ec6af663b7cbec2e3f8f26a",
+          "position": "right"
+        },
+        {
+          "hash": "b33c0c7d266be7e454a7307e6523de76ae81f50ff36709f3af719f5b0066739f",
+          "position": "left"
+        },
+        {
+          "hash": "dc0f75ae81cc61750b55b36517c9019a7d88e0add10cc40409a04cd8419a3f9d",
+          "position": "right"
+        },
+        {
+          "hash": "1a6ba8e457356343f75e7e0fb4ce33f513a6548aefb722162450f1acdfc5bf6f",
+          "position": "right"
+        }
+      ]
+    },
+    {
+      "id": "BAL-004",
+      "memo": "ZV1|OSI-ALMATY-42|1|45efd83e818ef852fbe8022d99e6fddd|BPIM5FYFQnSAc4uXS1bA6OQhTNEWg9oeojMYGd8z3uDC08KoAkWlwFwTHUL72dYoiSzvYdqI0b2E4mFTrctHgVE|xPkoVbkUx4QCGITWJNH6G1plRlHy6O2WfP18frljfANZNTUmTm3gICSfaNH_I_HcADC3_fH6otLfGuLlIfuhLg",
+      "castAt": "2026-12-20T11:15:00.000Z",
+      "source": "demo_cryptographic_fixture",
+      "merkleProof": [
+        {
+          "hash": "0fb0b1a56bd8e78f8cebe83e37bab0c7c65e9101c492ce4a38361ae8671e71bf",
+          "position": "left"
+        },
+        {
+          "hash": "b33c0c7d266be7e454a7307e6523de76ae81f50ff36709f3af719f5b0066739f",
+          "position": "left"
+        },
+        {
+          "hash": "dc0f75ae81cc61750b55b36517c9019a7d88e0add10cc40409a04cd8419a3f9d",
+          "position": "right"
+        },
+        {
+          "hash": "1a6ba8e457356343f75e7e0fb4ce33f513a6548aefb722162450f1acdfc5bf6f",
+          "position": "right"
+        }
+      ]
+    },
+    {
+      "id": "BAL-005",
+      "memo": "ZV1|OSI-ALMATY-42|0|ef9de62adc2af3a8be22586b5df4f464|BPY-EWaisscm-eo7XzbRxjjbmF9bsXD7xRUKHKCTazfXABszGHkOkDZRyhcftRnD8Yvdz_rTtrI1fb8OhPKHGC0|aUaZik9JFexWDat5OsxZFoq73ApTL2Xms8hNkjvwB5BpytWb7vRRsoyDV0KmLmdvF8hnt_fzZrkTB845XQSzAw",
+      "castAt": "2026-12-20T11:20:00.000Z",
+      "source": "demo_cryptographic_fixture",
+      "merkleProof": [
+        {
+          "hash": "49982662912ed855c24e3d577d2293e0a3c9311d2133a1b57f0550ad27baf3ec",
+          "position": "right"
+        },
+        {
+          "hash": "de7255b11153b203aefa9d5a4ccd913bd8bbdef2ee955da91136a115c0df65e1",
+          "position": "right"
+        },
+        {
+          "hash": "aa67e1586ddc08235f0d74432662bf333749423cc3e75fa05ef0e6246271cb45",
+          "position": "left"
+        },
+        {
+          "hash": "1a6ba8e457356343f75e7e0fb4ce33f513a6548aefb722162450f1acdfc5bf6f",
+          "position": "right"
+        }
+      ]
+    },
+    {
+      "id": "BAL-006",
+      "memo": "ZV1|OSI-ALMATY-42|2|b7906168841ac72f4804af19f80c9c4c|BAAeh0vTWLYM5F473_08jeaZrAzuJEVBsYYXu7gHsuRLLB2S4iXYJ5iaQQiuzvnHEK63LUzY8ZIB1ZSHwVqgV68|XlX6eH1FF_8-KdIbqadSQYgIEFUTJkiSncFtsJf7kbnv37oiSHGqTb0BtKAeCRulsEXvemRkgsQfTvC5z-w_tg",
+      "castAt": "2026-12-20T11:25:00.000Z",
+      "source": "demo_cryptographic_fixture",
+      "merkleProof": [
+        {
+          "hash": "8d8d7da7aff2ecec17c78aa09cf98df687f2e621e9d7ff700e38b888c9e5fe9d",
+          "position": "left"
+        },
+        {
+          "hash": "de7255b11153b203aefa9d5a4ccd913bd8bbdef2ee955da91136a115c0df65e1",
+          "position": "right"
+        },
+        {
+          "hash": "aa67e1586ddc08235f0d74432662bf333749423cc3e75fa05ef0e6246271cb45",
+          "position": "left"
+        },
+        {
+          "hash": "1a6ba8e457356343f75e7e0fb4ce33f513a6548aefb722162450f1acdfc5bf6f",
+          "position": "right"
+        }
+      ]
+    },
+    {
+      "id": "BAL-007",
+      "memo": "ZV1|OSI-ALMATY-42|0|101848c4249e9e8940a7d78ccf5ad40e|BEozLyfEpR-Aouo_CnHTiN6JWJlngm6z0HK2lQqZLEdAW6yKeWP5Lu6a7_dGe8ZeboRFYslkFyuJtK7Z9RuSDcw|MuDnRp8cSgUuGD_awp2H_vIrRyapAdn9OXTy6wO4NflKRlmRPbZXKLVJbQ6cMJvI6lM98NUFWLcXxkkEhXjIYA",
+      "castAt": "2026-12-20T11:30:00.000Z",
+      "source": "demo_cryptographic_fixture",
+      "merkleProof": [
+        {
+          "hash": "c83b45689a56621551272ccefd9708e0b24808d3bcd27de7b8063b9f1a115433",
+          "position": "right"
+        },
+        {
+          "hash": "f18b66cf60e7eb103fe1379a8d7a2d330ebab3ce2f41939c9fb94892b86ed4d9",
+          "position": "left"
+        },
+        {
+          "hash": "aa67e1586ddc08235f0d74432662bf333749423cc3e75fa05ef0e6246271cb45",
+          "position": "left"
+        },
+        {
+          "hash": "1a6ba8e457356343f75e7e0fb4ce33f513a6548aefb722162450f1acdfc5bf6f",
+          "position": "right"
+        }
+      ]
+    },
+    {
+      "id": "BAL-008",
+      "memo": "ZV1|OSI-ALMATY-42|1|5da548ce6a55e43988daf16d74e5d8ea|BLkp8w2nnJHkG-Z9EmoWxT2WeVYVIchbX0gsusLaJDZPhFU9pve02wc0XEnfO1isYsK1DeLd-8sdASUoHsAZKXc|Ouvj_u08Tbb01w8hN3Ul_skzK-S13RiaVVza4n1Bz_vaOqWvKLf0trVqTUTwfRTz5LglZLmffB1giZeVlzvtVg",
+      "castAt": "2026-12-20T11:35:00.000Z",
+      "source": "demo_cryptographic_fixture",
+      "merkleProof": [
+        {
+          "hash": "9f76dd3a596cfd766f298bff7df8f1221d590cb0b7e2e611e04e2050b64075cd",
+          "position": "left"
+        },
+        {
+          "hash": "f18b66cf60e7eb103fe1379a8d7a2d330ebab3ce2f41939c9fb94892b86ed4d9",
+          "position": "left"
+        },
+        {
+          "hash": "aa67e1586ddc08235f0d74432662bf333749423cc3e75fa05ef0e6246271cb45",
+          "position": "left"
+        },
+        {
+          "hash": "1a6ba8e457356343f75e7e0fb4ce33f513a6548aefb722162450f1acdfc5bf6f",
+          "position": "right"
+        }
+      ]
+    },
+    {
+      "id": "BAL-009",
+      "memo": "ZV1|OSI-ALMATY-42|2|e30ddcf590d979270927384db3176e93|BISzGnLAtYYkTkraSDs1gKLiHeTeAZzJN_5gktESM75lFnLm7wMVF8n8yCLpc6q-NB_Sotu1WgYt9x3_3B9ZUlc|hBJW_FHlfZHkOwRmjhG18jNBQhDp52eone-j1COsISJ4UnuL_pBFYbcHFXbHmZZ4HYPG2KSU-lHI9K4Y2FqaMQ",
+      "castAt": "2026-12-20T11:40:00.000Z",
+      "source": "demo_cryptographic_fixture",
+      "merkleProof": [
+        {
+          "hash": "c2b4fbd2d600b8e65d81701170305fc41aa9241d6c32a01c87026b9f617e9f60",
+          "position": "right"
+        },
+        {
+          "hash": "df00cadf4adc786c40aa0bb9aef6a635b738a36350beedd89b32326d81b731e9",
+          "position": "right"
+        },
+        {
+          "hash": "acd8d3b4977c803279faf104431ae0e0c530087311afadf0f841abc2427d696f",
+          "position": "right"
+        },
+        {
+          "hash": "2d7ff039fed55047ceeac391d24639b48db8793adff0c2a9ff20338487af03ad",
+          "position": "left"
+        }
+      ]
+    }
+  ],
+  "publishedTally": [
+    4,
+    2,
+    3
+  ]
+}

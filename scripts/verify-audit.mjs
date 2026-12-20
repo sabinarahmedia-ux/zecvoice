@@ -1,26 +1,60 @@
 #!/usr/bin/env node
 /**
- * Standalone zero-dependency CLI Election Auditor for ZecVoice.
+ * Standalone zero-dependency 10-Check CLI Election Auditor for ZecVoice.
  *
  * Usage:
- *   npm run verify-audit -- path/to/election.zecvoice-audit.json
- *
- * Runs all 8 independent cryptographic checks using Node.js built-in Web Crypto:
- *   1. Proposal Rules & Roster Hash Integrity
- *   2. Shielded Ballot Box Address Prefix / Format
- *   3. ZIP-321 Ballot Memo Schema & 512-Byte Budget
- *   4. ECDSA P-256 Ballot Signature Authenticity
- *   5. Domain-Separated SHA-256 Merkle Voter Eligibility Proof
- *   6. Proposal-Scoped Nullifier Derivation & 1-Person-1-Vote Deduplication
- *   7. Option Bounds & Roster Turnout Cap
- *   8. Deterministic Public Tally Recomputation
+ *   npm run verify-audit -- samples/osi-almaty-42.zecvoice-audit.json
+ *   npm run verify-audit -- samples/osi-almaty-42-tampered.zecvoice-audit.json
  */
 
 import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
 
+const BECH32_CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+const BECH32_CONST = 1;
+const BECH32M_CONST = 0x2bc830a3;
+
 function sha256Hex(str) {
   return crypto.createHash('sha256').update(str, 'utf8').digest('hex');
+}
+
+function bech32Polymod(values) {
+  const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+  let chk = 1;
+  for (const v of values) {
+    const top = chk >>> 25;
+    chk = ((chk & 0x1ffffff) << 5) ^ v;
+    for (let i = 0; i < 5; i++) {
+      if ((top >>> i) & 1) chk ^= GEN[i];
+    }
+  }
+  return chk >>> 0;
+}
+
+function bech32HrpExpand(hrp) {
+  const ret = [];
+  for (let i = 0; i < hrp.length; i++) ret.push(hrp.charCodeAt(i) >> 5);
+  ret.push(0);
+  for (let i = 0; i < hrp.length; i++) ret.push(hrp.charCodeAt(i) & 31);
+  return ret;
+}
+
+function decodeBech32(str) {
+  if (!str || str.length < 8 || str.length > 1024) return null;
+  const lower = str.toLowerCase();
+  const sep = lower.lastIndexOf('1');
+  if (sep < 1 || sep + 7 > lower.length) return null;
+  const hrp = lower.slice(0, sep);
+  const data = [];
+  for (const ch of lower.slice(sep + 1)) {
+    const idx = BECH32_CHARSET.indexOf(ch);
+    if (idx === -1) return null;
+    data.push(idx);
+  }
+  const mod = bech32Polymod([...bech32HrpExpand(hrp), ...data]);
+  if (mod === BECH32_CONST) return { hrp, encoding: 'bech32' };
+  if (mod === BECH32M_CONST) return { hrp, encoding: 'bech32m' };
+  return null;
 }
 
 function hashLeaf(commitmentHex) {
@@ -85,15 +119,15 @@ async function main() {
   const bundle = JSON.parse(raw);
   const { proposal, ballots, publishedTally } = bundle;
 
-  console.log(`\nZecVoice Independent CLI Election Auditor`);
-  console.log(`Proposal: ${proposal.id} — ${proposal.title}`);
+  console.log(`\nZecVoice Independent 10-Check CLI Election Auditor`);
+  console.log(`Proposal:    ${proposal.id} — ${proposal.title}`);
   console.log(`Merkle Root: ${proposal.rosterMerkleRoot}`);
-  console.log('------------------------------------------------------------');
+  console.log('------------------------------------------------------------------');
 
   let passed = 0;
   const report = (num, name, ok, detail) => {
     if (ok) passed += 1;
-    console.log(`${ok ? 'PASS' : 'FAIL'}  #${num} ${name}: ${detail}`);
+    console.log(`${ok ? 'PASS' : 'FAIL'}  #${String(num).padStart(2, '0')} ${name}: ${detail}`);
   };
 
   // Check 1: Rules Hash
@@ -115,35 +149,75 @@ async function main() {
     expectedRulesHash === proposal.rulesHash,
     expectedRulesHash === proposal.rulesHash
       ? 'Matches immutable SHA-256 commitment'
-      : 'MISMATCH — election parameters modified'
+      : 'MISMATCH — election parameters modified!'
   );
 
-  // Check 2: Shielded Ballot Box
-  const addrLower = String(proposal.ballotBoxAddress || '').toLowerCase();
-  const isShieldedPrefix =
-    (proposal.network === 'testnet' &&
-      (addrLower.startsWith('utest1') || addrLower.startsWith('ztestsapling1'))) ||
-    (proposal.network === 'mainnet' &&
-      (addrLower.startsWith('u1') || addrLower.startsWith('zs1')));
+  // Check 2: Shielded Ballot Box Bech32m / Bech32 Checksum
+  const decodedAddr = decodeBech32(String(proposal.ballotBoxAddress || ''));
+  const validShieldedBox =
+    decodedAddr !== null &&
+    ((proposal.network === 'testnet' &&
+      ((decodedAddr.hrp === 'utest' && decodedAddr.encoding === 'bech32m') ||
+        (decodedAddr.hrp === 'ztestsapling' && decodedAddr.encoding === 'bech32'))) ||
+      (proposal.network === 'mainnet' &&
+        ((decodedAddr.hrp === 'u' && decodedAddr.encoding === 'bech32m') ||
+          (decodedAddr.hrp === 'zs' && decodedAddr.encoding === 'bech32'))));
   report(
     2,
-    'Shielded Ballot Box',
-    isShieldedPrefix,
-    isShieldedPrefix
-      ? `Shielded ${proposal.network} address (${addrLower.slice(0, 18)}...)`
-      : 'Non-shielded or network-mismatched address'
+    'Shielded Ballot Box Checksum',
+    validShieldedBox,
+    validShieldedBox
+      ? `Valid shielded ${decodedAddr.hrp} (${decodedAddr.encoding}) on ${proposal.network}`
+      : 'Invalid checksum or non-shielded address'
   );
+
+  // Check 3: Read-Only Viewing Key Safety
+  const vk = String(proposal.viewingKeyReference || '').trim();
+  const isDangerKey =
+    vk.toLowerCase().startsWith('secret-extended-key') ||
+    vk.toLowerCase().startsWith('zprv') ||
+    vk.toLowerCase().startsWith('xprv');
+  let vkOk = true;
+  let vkDetail = 'No viewing key attached yet (zero spend keys present)';
+  if (isDangerKey) {
+    vkOk = false;
+    vkDetail = 'SECURITY VIOLATION: spending key leaked in audit bundle!';
+  } else if (vk) {
+    const decVk = decodeBech32(vk);
+    const validHrps =
+      proposal.network === 'testnet'
+        ? ['uviewtest', 'uivktest']
+        : ['uview', 'uivk'];
+    vkOk = decVk !== null && decVk.encoding === 'bech32m' && validHrps.includes(decVk.hrp);
+    vkDetail = vkOk
+      ? `Valid Bech32m read-only ${decVk.hrp} key`
+      : 'Invalid Bech32m viewing key checksum or network mismatch';
+  }
+  report(3, 'Viewing Key & Zero-Spend-Key', vkOk, vkDetail);
 
   let schemaBad = 0;
   let sigBad = 0;
   let merkleBad = 0;
   let nullBad = 0;
   let boundsBad = 0;
+  let txidBad = 0;
   const seenNullifiers = new Set();
+  const seenTxids = new Set();
   const recomputed = proposal.options.map(() => 0);
   let validCount = 0;
 
   for (const b of ballots) {
+    let rowHasError = false;
+    if (b.txid && String(b.txid).trim() !== '') {
+      const tx = String(b.txid).trim().toLowerCase();
+      if (!/^[a-f0-9]{64}$/.test(tx) || seenTxids.has(tx)) {
+        txidBad += 1;
+        rowHasError = true;
+      } else {
+        seenTxids.add(tx);
+      }
+    }
+
     const bytes = Buffer.byteLength(b.memo || '', 'utf8');
     const parts = String(b.memo || '').split('|');
     if (bytes > 512 || parts.length !== 6 || parts[0] !== 'ZV1' || parts[1] !== proposal.id) {
@@ -170,32 +244,33 @@ async function main() {
     const boundsOk = Number.isInteger(optIdx) && optIdx >= 0 && optIdx < proposal.options.length;
     if (!boundsOk) boundsBad += 1;
 
-    if (sigOk && merkleOk && nullOk && boundsOk) {
+    if (!rowHasError && sigOk && merkleOk && nullOk && boundsOk) {
       recomputed[optIdx] += 1;
       validCount += 1;
     }
   }
 
-  report(3, 'ZIP-321 Memo Schema (<= 512 B)', schemaBad === 0, `${ballots.length - schemaBad}/${ballots.length} valid`);
-  report(4, 'ECDSA P-256 Ballot Signatures', sigBad === 0, sigBad === 0 ? 'All signatures authentic' : `${sigBad} TAMPERED signature(s)`);
-  report(5, 'Merkle Eligibility Proofs', merkleBad === 0, merkleBad === 0 ? 'All voters in locked root' : `${merkleBad} UNAUTHORIZED ballot(s)`);
-  report(6, 'Unique Proposal Nullifiers', nullBad === 0, nullBad === 0 ? `${seenNullifiers.size} unique nullifiers` : `${nullBad} DUPLICATE/FORGED nullifier(s)`);
-  report(7, 'Choice Bounds & Roster Cap', boundsBad === 0 && validCount <= proposal.rosterSize, `Turnout ${validCount}/${proposal.rosterSize}`);
+  report(4, 'ZIP-321 Memo Schema (<= 512 B)', schemaBad === 0, `${ballots.length - schemaBad}/${ballots.length} valid`);
+  report(5, 'ECDSA P-256 Ballot Signatures', sigBad === 0, sigBad === 0 ? 'All signatures authentic' : `${sigBad} TAMPERED signature(s)`);
+  report(6, 'Merkle Eligibility Proofs', merkleBad === 0, merkleBad === 0 ? 'All voters in locked root' : `${merkleBad} UNAUTHORIZED ballot(s)`);
+  report(7, 'Unique Proposal Nullifiers', nullBad === 0, nullBad === 0 ? `${seenNullifiers.size} unique nullifiers` : `${nullBad} DUPLICATE/FORGED nullifier(s)`);
+  report(8, 'Choice Bounds & Roster Cap', boundsBad === 0 && validCount <= proposal.rosterSize, `Turnout ${validCount}/${proposal.rosterSize}`);
+  report(9, 'On-Chain TxID Integrity', txidBad === 0, txidBad === 0 ? `${seenTxids.size} valid unique TxID(s)` : `${txidBad} INVALID/DUPLICATE TxID(s)`);
 
   const tallyOk =
     Array.isArray(publishedTally) &&
     publishedTally.length === recomputed.length &&
     publishedTally.every((v, i) => v === recomputed[i]);
   report(
-    8,
+    10,
     'Deterministic Tally Match',
     tallyOk,
     `Published [${publishedTally.join(', ')}] vs Verified [${recomputed.join(', ')}]`
   );
 
-  console.log('------------------------------------------------------------');
-  console.log(`VERDICT: ${passed}/8 checks passed -> ${passed === 8 ? 'VALID ELECTION' : 'TAMPERING DETECTED'}\n`);
-  process.exit(passed === 8 ? 0 : 1);
+  console.log('------------------------------------------------------------------');
+  console.log(`VERDICT: ${passed}/10 checks passed -> ${passed === 10 ? 'VALID ELECTION' : 'TAMPERING DETECTED'}\n`);
+  process.exit(passed === 10 ? 0 : 1);
 }
 
 main().catch((err) => {

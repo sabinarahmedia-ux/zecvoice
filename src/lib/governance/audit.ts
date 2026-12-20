@@ -1,9 +1,9 @@
 /**
- * Independent 8-Check Cryptographic Election Auditor & Adversarial Tamper Simulator.
+ * Independent 10-Check Cryptographic Election Auditor & 5-Attack Tamper Simulator.
  *
- * Anyone holding the published Election Audit Bundle (published alongside the
- * ballot box's Incoming Viewing Key after voting closes) can run all 8 checks
- * locally to prove zero tampering, zero ballot stuffing, and zero double voting.
+ * Anyone holding the published `.zecvoice-audit.json` bundle (published alongside
+ * the Ballot Box Unified Viewing Key after voting closes) can run all 10 checks
+ * locally in the browser or via `npm run verify-audit`.
  */
 
 import {
@@ -13,12 +13,11 @@ import {
   verifyBallotSignatureAndNullifier,
   type VoterCredential,
 } from '../crypto/ballot';
+import { verifyMerkleProof, type MerkleSibling } from '../crypto/merkle';
 import {
-  verifyMerkleProof,
-  type MerkleSibling,
-} from '../crypto/merkle';
-import {
+  isValidTxid,
   sha256Hex,
+  validateUnifiedViewingKey,
   validateZcashAddress,
   type ZcashNetwork,
 } from '../zcash/address';
@@ -70,6 +69,8 @@ export interface BallotInspectionRow {
   optionIndex?: number;
   nullifier?: string;
   commitmentShort?: string;
+  txid?: string;
+  source: CastBallotRecord['source'];
   signatureOk: boolean;
   merkleOk: boolean;
   nullifierUnique: boolean;
@@ -92,11 +93,9 @@ export type TamperAttackType =
   | 'flip_vote'
   | 'double_vote'
   | 'stuff_fake_voter'
-  | 'inflate_tally';
+  | 'inflate_tally'
+  | 'rewrite_rules';
 
-/**
- * Computes a deterministic SHA-256 commitment over all immutable election parameters.
- */
 export function computeProposalRulesHash(
   proposal: Omit<ElectionProposal, 'rulesHash'>
 ): string {
@@ -115,7 +114,7 @@ export function computeProposalRulesHash(
 }
 
 /**
- * Runs all 8 independent cryptographic checks on an Election Audit Bundle.
+ * Runs all 10 independent cryptographic checks on an Election Audit Bundle.
  */
 export async function verifyElectionBundle(
   bundle: ElectionAuditBundle
@@ -146,14 +145,11 @@ export async function verifyElectionBundle(
     name: 'Proposal Rules & Roster Hash Integrity',
     passed: c1Pass,
     summary: c1Pass
-      ? 'Proposal metadata, options, and locked Merkle root match rulesHash.'
-      : 'Rules hash mismatch — election parameters or roster root were altered.',
+      ? 'Proposal title, options, ballot box, and locked Merkle root match rulesHash.'
+      : 'Rules hash mismatch — election parameters or roster root were silently altered!',
     details: c1Pass
       ? [`SHA-256: ${expectedRulesHash.slice(0, 24)}...`]
-      : [
-          `Expected: ${expectedRulesHash}`,
-          `Found:    ${proposal.rulesHash}`,
-        ],
+      : [`Expected: ${expectedRulesHash}`, `Found:    ${proposal.rulesHash}`],
   });
 
   // Check 2: Shielded Zcash Ballot Box Address
@@ -170,27 +166,64 @@ export async function verifyElectionBundle(
     summary: c2Pass
       ? `Valid shielded ${addrRes.type} address on Zcash ${addrRes.network}.`
       : addrRes.error ||
-        'Ballot box is not a valid shielded Zcash address (transparent boxes break ballot privacy).',
+        'Ballot box is not a valid shielded Zcash address (transparent boxes leak votes).',
     details: [
       `Address: ${proposal.ballotBoxAddress.slice(0, 28)}...`,
       `Type: ${addrRes.type} · Privacy: ${addrRes.privacy}`,
     ],
   });
 
-  // Per-ballot cryptographic verification for Checks 3..7
+  // Check 3: Published Viewing Key Safety (ZIP-316 Bech32m UFVK/UIVK + Zero Spend Keys)
+  const vkRes = validateUnifiedViewingKey(
+    proposal.viewingKeyReference,
+    proposal.network
+  );
+  checks.push({
+    id: 3,
+    code: 'VIEWING_KEY_SAFE',
+    name: 'Read-Only Viewing Key & Zero-Spend-Key Safety',
+    passed: vkRes.valid,
+    summary: vkRes.valid
+      ? vkRes.keyType === 'placeholder'
+        ? 'Zero spending keys or seeds present (attach uview/uivk at election close).'
+        : `Valid read-only ${vkRes.keyType.toUpperCase()} (${vkRes.network}) verified via Bech32m checksum — zero spend authority exposed.`
+      : vkRes.error || 'Invalid or unsafe viewing key detected.',
+    details: vkRes.error ? [vkRes.error] : vkRes.warning ? [vkRes.warning] : [],
+  });
+
+  // Per-ballot cryptographic verification for Checks 4..9
   const schemaErrors: string[] = [];
   const sigErrors: string[] = [];
   const merkleErrors: string[] = [];
   const nullifierErrors: string[] = [];
   const boundsErrors: string[] = [];
+  const txidErrors: string[] = [];
 
   const seenNullifiers = new Set<string>();
+  const seenTxids = new Set<string>();
   const recomputedTally = proposal.options.map(() => 0);
   let validBallotCount = 0;
+  let onChainTxCount = 0;
 
   for (const b of ballots) {
     const rowErrors: string[] = [];
     const parsed = parseBallotMemo(b.memo);
+
+    if (b.txid && b.txid.trim() !== '') {
+      const normalizedTx = b.txid.trim().toLowerCase();
+      if (!isValidTxid(normalizedTx)) {
+        const msg = `${b.id}: Malformed 64-hex Zcash TxID "${b.txid}".`;
+        txidErrors.push(msg);
+        rowErrors.push(msg);
+      } else if (seenTxids.has(normalizedTx)) {
+        const msg = `${b.id}: Duplicate on-chain TxID ${normalizedTx.slice(0, 14)}... reused across ballots.`;
+        txidErrors.push(msg);
+        rowErrors.push(msg);
+      } else {
+        seenTxids.add(normalizedTx);
+        onChainTxCount += 1;
+      }
+    }
 
     if (!parsed.valid || parsed.proposalId !== proposal.id) {
       const msg = !parsed.valid
@@ -201,6 +234,8 @@ export async function verifyElectionBundle(
       ballotRows.push({
         ballotId: b.id,
         valid: false,
+        txid: b.txid,
+        source: b.source,
         signatureOk: false,
         merkleOk: false,
         nullifierUnique: false,
@@ -209,7 +244,7 @@ export async function verifyElectionBundle(
       continue;
     }
 
-    // Check 4: ECDSA P-256 Signature & Nullifier Derivation
+    // Check 5: ECDSA P-256 Signature
     const sigCheck = await verifyBallotSignatureAndNullifier(parsed);
     if (!sigCheck.signatureValid) {
       const msg = `${b.id}: ECDSA P-256 signature INVALID (ballot choice or payload was tampered!).`;
@@ -217,7 +252,7 @@ export async function verifyElectionBundle(
       rowErrors.push(msg);
     }
 
-    // Check 5: Merkle Eligibility Inclusion Proof
+    // Check 6: Merkle Eligibility Inclusion Proof
     const merkleOk = parsed.commitment
       ? verifyMerkleProof(
           parsed.commitment,
@@ -231,7 +266,7 @@ export async function verifyElectionBundle(
       rowErrors.push(msg);
     }
 
-    // Check 6: Deterministic Nullifier & Deduplication
+    // Check 7: Deterministic Nullifier & Deduplication
     let nullifierUnique = true;
     if (!sigCheck.nullifierValid) {
       const msg = `${b.id}: Nullifier does not match deterministic derivation for voter pubkey.`;
@@ -247,7 +282,7 @@ export async function verifyElectionBundle(
       seenNullifiers.add(parsed.nullifier);
     }
 
-    // Check 7: Option Choice Bounds
+    // Check 8: Option Choice Bounds
     const choiceInBounds =
       parsed.optionIndex !== undefined &&
       parsed.optionIndex >= 0 &&
@@ -259,6 +294,7 @@ export async function verifyElectionBundle(
     }
 
     const rowValid =
+      rowErrors.length === 0 &&
       sigCheck.signatureValid &&
       merkleOk &&
       nullifierUnique &&
@@ -275,6 +311,8 @@ export async function verifyElectionBundle(
       optionIndex: parsed.optionIndex,
       nullifier: parsed.nullifier,
       commitmentShort: parsed.commitment?.slice(0, 14),
+      txid: b.txid,
+      source: b.source,
       signatureOk: sigCheck.signatureValid,
       merkleOk,
       nullifierUnique,
@@ -283,7 +321,7 @@ export async function verifyElectionBundle(
   }
 
   checks.push({
-    id: 3,
+    id: 4,
     code: 'MEMO_SCHEMA',
     name: 'ZIP-321 Ballot Memo Schema & 512-Byte Budget',
     passed: schemaErrors.length === 0,
@@ -295,7 +333,7 @@ export async function verifyElectionBundle(
   });
 
   checks.push({
-    id: 4,
+    id: 5,
     code: 'ECDSA_SIG',
     name: 'ECDSA P-256 Ballot Signature Authenticity',
     passed: sigErrors.length === 0,
@@ -307,7 +345,7 @@ export async function verifyElectionBundle(
   });
 
   checks.push({
-    id: 5,
+    id: 6,
     code: 'MERKLE_ROSTER',
     name: 'Merkle Voter Eligibility Proof (Anti-Stuffing)',
     passed: merkleErrors.length === 0,
@@ -319,7 +357,7 @@ export async function verifyElectionBundle(
   });
 
   checks.push({
-    id: 6,
+    id: 7,
     code: 'NULLIFIER_UNIQUE',
     name: 'Proposal Nullifier Derivation & 1-Person-1-Vote',
     passed: nullifierErrors.length === 0,
@@ -331,9 +369,9 @@ export async function verifyElectionBundle(
   });
 
   checks.push({
-    id: 7,
+    id: 8,
     code: 'CHOICE_BOUNDS',
-    name: 'Ballot Option Bounds & Quota Consistency',
+    name: 'Ballot Option Bounds & Roster Turnout Cap',
     passed:
       boundsErrors.length === 0 && validBallotCount <= proposal.rosterSize,
     summary:
@@ -343,12 +381,26 @@ export async function verifyElectionBundle(
     details: boundsErrors,
   });
 
-  // Check 8: Deterministic Tally Recomputation
+  checks.push({
+    id: 9,
+    code: 'ONCHAIN_TXID',
+    name: 'On-Chain TxID Integrity & Replay Protection',
+    passed: txidErrors.length === 0,
+    summary:
+      txidErrors.length === 0
+        ? onChainTxCount > 0
+          ? `${onChainTxCount} attached Zcash TxID(s) passed 64-hex integrity and uniqueness checks.`
+          : 'No malformed or replayed TxIDs (attach Testnet/Mainnet TxIDs when importing from wallet).'
+        : `${txidErrors.length} invalid or duplicate TxID(s) detected!`,
+    details: txidErrors,
+  });
+
+  // Check 10: Deterministic Tally Recomputation
   const tallyMatches =
     publishedTally.length === recomputedTally.length &&
     publishedTally.every((count, i) => count === recomputedTally[i]);
   checks.push({
-    id: 8,
+    id: 10,
     code: 'TALLY_MATCH',
     name: 'Deterministic Public Tally Recomputation',
     passed: tallyMatches,
@@ -385,7 +437,7 @@ export async function verifyElectionBundle(
 
 /**
  * Generates an adversarial tampered copy of an election bundle to prove the
- * 8-check verifier catches every real-world governance attack.
+ * 10-check verifier catches every real-world governance attack.
  */
 export async function applyTamperAttack(
   original: ElectionAuditBundle,
@@ -408,7 +460,7 @@ export async function applyTamperAttack(
     target.memo = parts.join('|');
     return {
       tampered: clone,
-      description: `Attack simulated: Corrupted ${target.id} by flipping choice from Option ${oldOpt + 1} → Option ${newOpt + 1} without the voter's private key.`,
+      description: `Attack 1 simulated: Corrupted ${target.id} by flipping choice from Option ${oldOpt + 1} → Option ${newOpt + 1} without the voter's private key.`,
     };
   }
 
@@ -423,7 +475,7 @@ export async function applyTamperAttack(
     clone.ballots.push(dup);
     return {
       tampered: clone,
-      description: `Attack simulated: Injected a second ballot (${dup.id}) reusing ${clone.ballots[0].id}'s voter nullifier.`,
+      description: `Attack 2 simulated: Injected a second ballot (${dup.id}) reusing ${clone.ballots[0].id}'s voter nullifier.`,
     };
   }
 
@@ -441,13 +493,21 @@ export async function applyTamperAttack(
       memo: signed.memo,
       castAt: new Date().toISOString(),
       source: 'demo_cryptographic_fixture',
-      // Borrow sibling path from ballot 0 (cannot forge Merkle Root R!)
       merkleProof: clone.ballots[0]?.merkleProof ?? [],
     };
     clone.ballots.push(fakeBallot);
     return {
       tampered: clone,
-      description: `Attack simulated: Generated a real ECDSA P-256 ballot from an unregistered outsider (${fakeBallot.id}) and stuffed it into the ballot box.`,
+      description: `Attack 3 simulated: Generated a real ECDSA P-256 ballot from an unregistered outsider (${fakeBallot.id}) and stuffed it into the ballot box.`,
+    };
+  }
+
+  if (attack === 'rewrite_rules') {
+    clone.proposal.title = `${clone.proposal.title} [SECRETLY ALTERED TERMS]`;
+    return {
+      tampered: clone,
+      description:
+        'Attack 5 simulated: Secretly modified the proposal title/terms after voting closed without re-hashing the locked rulesHash.',
     };
   }
 
@@ -458,6 +518,6 @@ export async function applyTamperAttack(
   return {
     tampered: clone,
     description:
-      'Attack simulated: Quietly added +1 vote to Option 1 in the published tally without altering the underlying shielded ballots.',
+      'Attack 4 simulated: Quietly added +1 vote to Option 1 in the published tally without altering any shielded ballots.',
   };
 }
